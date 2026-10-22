@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sistema-indumentaria"
+version = "0.1.0"
+description = "Sistema de gestion para tienda minorista de indumentaria"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "PySide6>=6.6",
+    "psycopg[binary]>=3.1",
+    "SQLAlchemy>=2.0",
+    "alembic>=1.13",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = [
+    "configuracion*",
+    "ui*",
+    "logica*",
+    "integracion_arca*",
+    "importacion*",
+    "acceso_datos*",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-v"

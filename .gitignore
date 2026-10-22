@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Empaquetado
+build/
+dist/
+
+# Secretos y configuración local: nunca se versionan
+.env
+*.env
+config.local.*
+credenciales/
+certificados/
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# Editor
+.idea/
+.vscode/

@@ -1,0 +1,441 @@
+"""Implementacion de la interfaz Persistencia con soporte para modo local, modo nube y cola offline."""
+
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+import json
+import logging
+from typing import Any, TypeVar
+from uuid import UUID
+
+from sqlalchemy import event, inspect, select
+from sqlalchemy.exc import InterfaceError, OperationalError, SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from acceso_datos.modelos import Base, ColaSincronizacion, ahora_buenos_aires
+from acceso_datos.protocolo import BaseDeDatosLocal, BaseDeDatosNube
+from configuracion import ModoBaseDatos
+
+logger = logging.getLogger("indumentaria.acceso_datos.persistencia")
+
+T = TypeVar("T")
+
+_ORDEN_TABLAS: dict[str, int] = {
+    tabla.name: indice
+    for indice, tabla in enumerate(Base.metadata.sorted_tables)
+}
+
+_MODELOS_POR_TABLA: dict[str, type[Base]] = {
+    subclase.__tablename__: subclase
+    for subclase in Base.__subclasses__()
+    if hasattr(subclase, "__tablename__")
+}
+
+
+@dataclass(frozen=True)
+class _InstantaneaEntidad:
+    """Estado serializable de una entidad ORM modificada o eliminada en una sesion."""
+
+    tabla: str
+    clave_primaria: str
+    operacion: str  # 'UPSERT' o 'DELETE'
+    datos_json: str
+
+
+def _codificar_valor(valor: Any) -> Any:
+    """Convierte tipos de dominio (UUID, Decimal, datetime, date) a estructuras JSON."""
+    if isinstance(valor, UUID):
+        return {"__tipo__": "uuid", "valor": str(valor)}
+    if isinstance(valor, Decimal):
+        return {"__tipo__": "decimal", "valor": str(valor)}
+    if isinstance(valor, datetime):
+        return {"__tipo__": "datetime", "valor": valor.isoformat()}
+    if isinstance(valor, date):
+        return {"__tipo__": "date", "valor": valor.isoformat()}
+    return valor
+
+
+def _decodificar_valor(valor: Any) -> Any:
+    """Reconstruye tipos de dominio a partir de la estructura JSON serializada."""
+    if isinstance(valor, dict) and "__tipo__" in valor:
+        tipo = valor["__tipo__"]
+        contenido = valor["valor"]
+        if tipo == "uuid":
+            return UUID(contenido)
+        if tipo == "decimal":
+            return Decimal(contenido)
+        if tipo == "datetime":
+            return datetime.fromisoformat(contenido)
+        if tipo == "date":
+            return date.fromisoformat(contenido)
+    return valor
+
+
+def _extraer_instantanea(entidad: Base, operacion: str) -> _InstantaneaEntidad:
+    """Extrae los valores de las columnas de una entidad ORM tras el flush."""
+    inspector_entidad = inspect(entidad)
+    mapper = inspector_entidad.mapper
+    nombre_tabla = mapper.local_table.name
+
+    datos_columnas: dict[str, Any] = {}
+    for atributo_col in mapper.column_attrs:
+        clave = atributo_col.key
+        datos_columnas[clave] = _codificar_valor(getattr(entidad, clave))
+
+    valores_pk = [
+        str(getattr(entidad, col.name)) for col in mapper.primary_key
+    ]
+    clave_primaria = ":".join(valores_pk)
+
+    payload = {
+        "operacion": operacion,
+        "columnas": datos_columnas,
+    }
+    return _InstantaneaEntidad(
+        tabla=nombre_tabla,
+        clave_primaria=clave_primaria,
+        operacion=operacion,
+        datos_json=json.dumps(payload, ensure_ascii=False, sort_keys=True),
+    )
+
+
+def _ordenar_instantaneas(
+    instantaneas: list[_InstantaneaEntidad],
+) -> list[_InstantaneaEntidad]:
+    """Ordena las instantaneas respetando las dependencias de claves foraneas."""
+    upserts = [i for i in instantaneas if i.operacion != "DELETE"]
+    deletes = [i for i in instantaneas if i.operacion == "DELETE"]
+
+    upserts.sort(key=lambda item: _ORDEN_TABLAS.get(item.tabla, 999))
+    deletes.sort(key=lambda item: _ORDEN_TABLAS.get(item.tabla, 999), reverse=True)
+    return upserts + deletes
+
+
+def _aplicar_instantanea_en_sesion(
+    sesion: Session,
+    tabla: str,
+    datos_json: str,
+) -> None:
+    """Reproduce una instantanea serializada dentro de la sesion destino."""
+    clase_modelo = _MODELOS_POR_TABLA.get(tabla)
+    if clase_modelo is None:
+        raise ValueError(f"No se encontro un modelo ORM para la tabla '{tabla}'.")
+
+    payload = json.loads(datos_json)
+    operacion = payload.get("operacion", "UPSERT")
+    columnas_raw: dict[str, Any] = payload["columnas"]
+    columnas = {k: _decodificar_valor(v) for k, v in columnas_raw.items()}
+
+    mapper = inspect(clase_modelo)
+    if operacion == "DELETE":
+        identificador_pk = tuple(columnas[col.name] for col in mapper.primary_key)
+        existente = sesion.get(
+            clase_modelo,
+            identificador_pk[0] if len(identificador_pk) == 1 else identificador_pk,
+        )
+        if existente is not None:
+            sesion.delete(existente)
+    else:
+        instancia = clase_modelo(**columnas)
+        sesion.merge(instancia)
+
+
+class _RastreadorSesion:
+    """Captura las entidades creadas, modificadas o eliminadas durante los flushes de una sesion."""
+
+    def __init__(self, sesion: Session) -> None:
+        self._sesion = sesion
+        self._upserts: dict[tuple[str, str], Base] = {}
+        self._deletes: dict[tuple[str, str], _InstantaneaEntidad] = {}
+        event.listen(sesion, "after_flush", self._al_hacer_flush)
+
+    def _al_hacer_flush(self, sesion: Session, _contexto: Any) -> None:
+        for obj in list(sesion.new) + list(sesion.dirty):
+            if isinstance(obj, Base) and obj.__tablename__ != "cola_sincronizacion":
+                inst = _extraer_instantanea(obj, "UPSERT")
+                clave = (inst.tabla, inst.clave_primaria)
+                self._deletes.pop(clave, None)
+                self._upserts[clave] = obj
+
+        for obj in list(sesion.deleted):
+            if isinstance(obj, Base) and obj.__tablename__ != "cola_sincronizacion":
+                inst = _extraer_instantanea(obj, "DELETE")
+                clave = (inst.tabla, inst.clave_primaria)
+                self._upserts.pop(clave, None)
+                self._deletes[clave] = inst
+
+    def cerrar_y_obtener_instantaneas(self) -> list[_InstantaneaEntidad]:
+        """Desuscribe el listener y devuelve las instantaneas consolidadas en orden topologico."""
+        event.remove(self._sesion, "after_flush", self._al_hacer_flush)
+        resultado: list[_InstantaneaEntidad] = [
+            _extraer_instantanea(obj, "UPSERT") for obj in self._upserts.values()
+        ]
+        resultado.extend(self._deletes.values())
+        return _ordenar_instantaneas(resultado)
+
+
+class ServicioPersistencia:
+    """Implementacion del componente Acceso a datos que provee la interfaz Persistencia."""
+
+    def __init__(
+        self,
+        modo: ModoBaseDatos,
+        bd_local: BaseDeDatosLocal,
+        bd_nube: BaseDeDatosNube | None = None,
+    ) -> None:
+        if modo == ModoBaseDatos.NUBE and bd_nube is None:
+            raise ValueError(
+                "En modo 'nube' se requiere proveer una instancia de BaseDeDatosNube."
+            )
+        self._modo = modo
+        self._bd_local = bd_local
+        self._bd_nube = bd_nube
+
+    @property
+    def modo(self) -> ModoBaseDatos:
+        """Modo de operacion configurado (LOCAL o NUBE)."""
+        return self._modo
+
+    @contextmanager
+    def sesion_lectura(self) -> Iterator[Session]:
+        """Provee una sesion de lectura desde la base correspondiente al modo activo.
+
+        En modo LOCAL lee de BaseDeDatosLocal.
+        En modo NUBE lee de BaseDeDatosNube; si la nube no esta disponible,
+        recurre automaticamente a BaseDeDatosLocal registrando una advertencia.
+        """
+        if self._modo == ModoBaseDatos.LOCAL:
+            sesion = self._bd_local.crear_sesion()
+            try:
+                yield sesion
+            finally:
+                sesion.close()
+            return
+
+        assert self._bd_nube is not None
+        if self._bd_nube.verificar_conexion():
+            sesion_nube = self._bd_nube.crear_sesion()
+            try:
+                yield sesion_nube
+            finally:
+                sesion_nube.close()
+        else:
+            logger.warning(
+                "BaseDeDatosNube no disponible para lectura; usando BaseDeDatosLocal como respaldo."
+            )
+            sesion_local = self._bd_local.crear_sesion()
+            try:
+                yield sesion_local
+            finally:
+                sesion_local.close()
+
+    def ejecutar_escritura(self, operacion: Callable[[Session], T]) -> T:
+        """Ejecuta una operacion de escritura segun las reglas del modo configurado.
+
+        - En modo LOCAL: escribe unicamente en BaseDeDatosLocal.
+        - En modo NUBE:
+          1. Si hay pendientes previos y la nube responde, intenta sincronizarlos primero.
+          2. Intenta escribir en BaseDeDatosNube y replicar en BaseDeDatosLocal.
+          3. Si BaseDeDatosNube falla, escribe en BaseDeDatosLocal y encola las
+             entidades modificadas en `cola_sincronizacion` para sincronizar luego.
+        """
+        if self._modo == ModoBaseDatos.LOCAL:
+            return self._escribir_solo_local(operacion)
+
+        return self._escribir_modo_nube(operacion)
+
+    def guardar_entidades(self, entidades: Sequence[Any]) -> None:
+        """Persiste una secuencia de entidades ORM aplicando las reglas del modo activo."""
+        def _operacion_guardar(sesion: Session) -> None:
+            for entidad in entidades:
+                sesion.merge(entidad)
+
+        self.ejecutar_escritura(_operacion_guardar)
+
+    def sincronizar_pendientes(self) -> int:
+        """Reproduce en BaseDeDatosNube los registros pendientes de `cola_sincronizacion`.
+
+        Devuelve la cantidad de registros sincronizados con exito.
+        """
+        if self._modo != ModoBaseDatos.NUBE or self._bd_nube is None:
+            return 0
+
+        if not self._bd_nube.verificar_conexion():
+            logger.warning(
+                "No se puede sincronizar la cola pendiente: BaseDeDatosNube sin conexion."
+            )
+            return 0
+
+        sesion_local = self._bd_local.crear_sesion()
+        sesion_nube = self._bd_nube.crear_sesion()
+        sincronizados = 0
+
+        try:
+            consulta = (
+                select(ColaSincronizacion)
+                .where(ColaSincronizacion.sincronizado.is_(False))
+                .order_by(ColaSincronizacion.orden.asc())
+            )
+            pendientes = list(sesion_local.scalars(consulta).all())
+            if not pendientes:
+                return 0
+
+            for registro_cola in pendientes:
+                _aplicar_instantanea_en_sesion(
+                    sesion=sesion_nube,
+                    tabla=registro_cola.tabla,
+                    datos_json=registro_cola.datos_json,
+                )
+                sesion_nube.flush()
+                registro_cola.sincronizado = True
+                registro_cola.sincronizado_en = ahora_buenos_aires()
+                registro_cola.ultimo_error = None
+                sincronizados += 1
+
+            sesion_nube.commit()
+            sesion_local.commit()
+            logger.info(
+                "Se sincronizaron %d operaciones pendientes hacia BaseDeDatosNube.",
+                sincronizados,
+            )
+            return sincronizados
+        except SQLAlchemyError as exc:
+            sesion_nube.rollback()
+            sesion_local.rollback()
+            logger.error(
+                "Error al sincronizar operaciones pendientes hacia BaseDeDatosNube: %s",
+                exc,
+            )
+            return 0
+        finally:
+            sesion_nube.close()
+            sesion_local.close()
+
+    def _escribir_solo_local(self, operacion: Callable[[Session], T]) -> T:
+        """Ejecuta una transaccion de escritura exclusivamente sobre BaseDeDatosLocal."""
+        sesion = self._bd_local.crear_sesion()
+        try:
+            resultado = operacion(sesion)
+            sesion.commit()
+            return resultado
+        except Exception:
+            sesion.rollback()
+            raise
+        finally:
+            sesion.close()
+
+    def _escribir_modo_nube(self, operacion: Callable[[Session], T]) -> T:
+        """Ejecuta doble escritura (nube + local) con fallback offline a cola local."""
+        assert self._bd_nube is not None
+
+        error_nube: str | None = None
+        if self._bd_nube.verificar_conexion():
+            # Primero intentamos vaciar la cola pendiente para mantener orden causal
+            self.sincronizar_pendientes()
+
+            sesion_nube = self._bd_nube.crear_sesion()
+            rastreador_nube = _RastreadorSesion(sesion_nube)
+            try:
+                resultado = operacion(sesion_nube)
+                sesion_nube.flush()
+                instantaneas = rastreador_nube.cerrar_y_obtener_instantaneas()
+                sesion_nube.commit()
+            except (OperationalError, InterfaceError) as exc:
+                error_nube = str(exc)
+                try:
+                    rastreador_nube.cerrar_y_obtener_instantaneas()
+                except Exception:
+                    pass
+                sesion_nube.rollback()
+                sesion_nube.expunge_all()
+                logger.warning(
+                    "Fallo la escritura en BaseDeDatosNube; activando respaldo offline en BaseDeDatosLocal: %s",
+                    exc,
+                )
+            except Exception:
+                try:
+                    rastreador_nube.cerrar_y_obtener_instantaneas()
+                except Exception:
+                    pass
+                sesion_nube.rollback()
+                raise
+            finally:
+                sesion_nube.close()
+
+            if error_nube is None:
+                self._replicar_instantaneas_en_local(instantaneas)
+                return resultado
+        else:
+            error_nube = "BaseDeDatosNube sin respuesta en verificar_conexion()"
+            logger.warning(
+                "BaseDeDatosNube inaccesible; guardando en BaseDeDatosLocal y encolando sincronizacion."
+            )
+
+        return self._escribir_local_con_cola(operacion, motivo_error=error_nube)
+
+    def _replicar_instantaneas_en_local(
+        self, instantaneas: list[_InstantaneaEntidad]
+    ) -> None:
+        """Replica en BaseDeDatosLocal las instantaneas confirmadas en BaseDeDatosNube."""
+        if not instantaneas:
+            return
+
+        sesion_local = self._bd_local.crear_sesion()
+        try:
+            for inst in instantaneas:
+                _aplicar_instantanea_en_sesion(
+                    sesion=sesion_local,
+                    tabla=inst.tabla,
+                    datos_json=inst.datos_json,
+                )
+                sesion_local.flush()
+            sesion_local.commit()
+        except Exception:
+            sesion_local.rollback()
+            logger.exception(
+                "Error al replicar la escritura de BaseDeDatosNube hacia BaseDeDatosLocal."
+            )
+            raise
+        finally:
+            sesion_local.close()
+
+    def _escribir_local_con_cola(
+        self,
+        operacion: Callable[[Session], T],
+        motivo_error: str | None,
+    ) -> T:
+        """Escribe en BaseDeDatosLocal y registra las instantaneas en `cola_sincronizacion`."""
+        sesion_local = self._bd_local.crear_sesion()
+        rastreador_local = _RastreadorSesion(sesion_local)
+        try:
+            resultado = operacion(sesion_local)
+            sesion_local.flush()
+            instantaneas = rastreador_local.cerrar_y_obtener_instantaneas()
+
+            for inst in instantaneas:
+                item_cola = ColaSincronizacion(
+                    tabla=inst.tabla,
+                    clave_primaria=inst.clave_primaria,
+                    datos_json=inst.datos_json,
+                    sincronizado=False,
+                    ultimo_error=motivo_error,
+                )
+                sesion_local.add(item_cola)
+
+            sesion_local.commit()
+            logger.info(
+                "Escritura guardada en BaseDeDatosLocal con %d registro(s) en cola_sincronizacion.",
+                len(instantaneas),
+            )
+            return resultado
+        except Exception:
+            try:
+                rastreador_local.cerrar_y_obtener_instantaneas()
+            except Exception:
+                pass
+            sesion_local.rollback()
+            raise
+        finally:
+            sesion_local.close()
