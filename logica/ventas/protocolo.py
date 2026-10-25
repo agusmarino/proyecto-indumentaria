@@ -1,13 +1,21 @@
-"""Protocolos de la parte Ventas de la Logica de negocio (Tabla 2.3 y CU 6.1, 6.14)."""
+"""Protocolos de la parte Ventas de la Logica de negocio (Tabla 2.3 y CU 6.1, 6.2, 6.10, 6.14)."""
 
 from collections.abc import Sequence
 from decimal import Decimal
 from typing import Protocol, runtime_checkable
 from uuid import UUID
 
+from integracion_arca.modelos import (
+    DOC_TIPO_CONSUMIDOR_FINAL,
+    ComprobanteAsociadoARCA,
+    ComprobanteEmitidoARCA,
+)
 from logica.caja.modelos import MedioPago
 from logica.stock.modelos import DatosAjusteStock
 from logica.ventas.modelos import (
+    DatosAnulacionVenta,
+    DatosCambio,
+    DatosCambioEnCurso,
     DatosComprobanteVenta,
     DatosPagoVenta,
     DatosVenta,
@@ -26,13 +34,13 @@ class Impresion(Protocol):
         comprobante: DatosComprobanteVenta,
         venta: DatosVenta,
     ) -> None:
-        """Emite o imprime el comprobante de la venta para entregarlo al cliente (CU 6.1 paso 9)."""
+        """Emite o imprime el comprobante de la venta para entregarlo al cliente (CU 6.1 paso 9, CU 6.2 paso 13)."""
         ...
 
 
 @runtime_checkable
 class GestionVentas(Protocol):
-    """Interfaz provista por Ventas y requerida por Interfaz de usuario (CU 6.1 y 6.14)."""
+    """Interfaz provista por Ventas y requerida por Interfaz de usuario (CU 6.1, 6.2, 6.10 y 6.14)."""
 
     def iniciar_venta(
         self,
@@ -82,8 +90,10 @@ class GestionVentas(Protocol):
         tipo_comprobante: TipoComprobanteVenta | str,
         *,
         actor_id: UUID,
+        doc_tipo: int = DOC_TIPO_CONSUMIDOR_FINAL,
+        doc_nro: int = 0,
     ) -> DatosVentaEnCurso:
-        """Elige el tipo de comprobante para la venta en curso (CU 6.1 paso 4 y Extension 4a)."""
+        """Elige el tipo de comprobante (factura_b o ticket_no_fiscal) para la venta en curso (CU 6.1 paso 4)."""
         ...
 
     def registrar_pago_en_venta(
@@ -114,8 +124,10 @@ class GestionVentas(Protocol):
         actor_id: UUID,
         pagos: Sequence[DatosPagoVenta | tuple[MedioPago | str, Decimal]] | None = None,
         tipo_comprobante: TipoComprobanteVenta | str | None = None,
+        doc_tipo: int | None = None,
+        doc_nro: int | None = None,
     ) -> DatosVenta:
-        """Verifica pagos, registra la venta, descuenta stock y emite el comprobante (CU 6.1 pasos 6 a 9)."""
+        """Verifica pagos, solicita CAE si es factura_b, registra la venta, descuenta stock y emite comprobante (CU 6.1 pasos 6 a 9)."""
         ...
 
     def cancelar_venta(
@@ -147,6 +159,171 @@ class GestionVentas(Protocol):
         tipo_comprobante: TipoComprobanteVenta | str = TipoComprobanteVenta.TICKET_NO_FISCAL,
         porcentaje_descuento_global: Decimal | None = None,
         monto_descuento_global: Decimal | None = None,
+        doc_tipo: int = DOC_TIPO_CONSUMIDOR_FINAL,
+        doc_nro: int = 0,
     ) -> DatosVenta:
         """Ejecuta el flujo completo de una venta en una sola operacion (CU 6.1)."""
+        ...
+
+    def emitir_nota_credito_fiscal(
+        self,
+        *,
+        importe_total: Decimal,
+        factura_asociada: ComprobanteAsociadoARCA | DatosComprobanteVenta,
+        actor_id: UUID,
+        doc_tipo: int = DOC_TIPO_CONSUMIDOR_FINAL,
+        doc_nro: int = 0,
+    ) -> ComprobanteEmitidoARCA:
+        """Emite una Nota de Credito B ante ARCA vinculada a una Factura B; si falla solo ofrece reintentar (Subfuncion 6.14)."""
+        ...
+
+    def obtener_venta(
+        self,
+        venta_id: UUID,
+        *,
+        actor_id: UUID,
+    ) -> DatosVenta:
+        """Busca y devuelve el detalle de una venta registrada por su id (CU 6.2 paso 2 y CU 6.10 paso 2)."""
+        ...
+
+    def buscar_venta_por_comprobante(
+        self,
+        numero_comprobante: int,
+        *,
+        tipo_comprobante: TipoComprobanteVenta | str | None = None,
+        punto_venta: int | None = None,
+        actor_id: UUID,
+    ) -> DatosVenta:
+        """Busca una venta registrada por su numero y tipo de comprobante (CU 6.2 paso 2 y CU 6.10 paso 2)."""
+        ...
+
+    def iniciar_cambio(
+        self,
+        *,
+        actor_id: UUID,
+        venta_origen_id: UUID | None = None,
+        codigo_prenda_devuelta: str | None = None,
+        es_anterior_al_sistema: bool = False,
+        saldo_a_favor_manual: Decimal | None = None,
+    ) -> DatosCambioEnCurso:
+        """Inicia un cambio de mercaderia verificando caja abierta y permisos (CU 6.2 pasos 1 a 5 y Ext 2c)."""
+        ...
+
+    def obtener_cambio_en_curso(
+        self,
+        cambio_id: UUID,
+        *,
+        actor_id: UUID,
+    ) -> DatosCambioEnCurso:
+        """Devuelve el estado actual de un cambio en curso."""
+        ...
+
+    def seleccionar_prenda_devuelta_en_cambio(
+        self,
+        cambio_id: UUID,
+        codigo_prenda_devuelta: str,
+        *,
+        actor_id: UUID,
+        venta_origen_id: UUID | None = None,
+        es_anterior_al_sistema: bool = False,
+        saldo_a_favor_manual: Decimal | None = None,
+    ) -> DatosCambioEnCurso:
+        """Selecciona la prenda a devolver y calcula el saldo a favor (CU 6.2 pasos 2 a 5 y Ext 2c)."""
+        ...
+
+    def agregar_producto_a_cambio(
+        self,
+        cambio_id: UUID,
+        codigo_producto: str,
+        cantidad: int = 1,
+        *,
+        actor_id: UUID,
+        precio_unitario: Decimal | None = None,
+        porcentaje_descuento: Decimal | None = None,
+        monto_descuento_unitario: Decimal | None = None,
+    ) -> DatosCambioEnCurso:
+        """Agrega una prenda nueva al cambio verificando stock y recalculando diferencia (CU 6.2 pasos 6 y 7)."""
+        ...
+
+    def seleccionar_comprobante_cambio(
+        self,
+        cambio_id: UUID,
+        tipo_comprobante: TipoComprobanteVenta | str,
+        *,
+        actor_id: UUID,
+        doc_tipo: int = DOC_TIPO_CONSUMIDOR_FINAL,
+        doc_nro: int = 0,
+    ) -> DatosCambioEnCurso:
+        """Elige el comprobante (factura_b o ticket_no_fiscal) para la nueva venta del cambio (CU 6.2 paso 8)."""
+        ...
+
+    def registrar_pago_en_cambio(
+        self,
+        cambio_id: UUID,
+        medio_pago: MedioPago | str,
+        importe: Decimal,
+        *,
+        actor_id: UUID,
+    ) -> DatosCambioEnCurso:
+        """Registra un medio de pago para cubrir la diferencia en un cambio (CU 6.2 paso 9 y Subfuncion 6.14)."""
+        ...
+
+    def reemplazar_pagos_en_cambio(
+        self,
+        cambio_id: UUID,
+        pagos: Sequence[DatosPagoVenta | tuple[MedioPago | str, Decimal]],
+        *,
+        actor_id: UUID,
+    ) -> DatosCambioEnCurso:
+        """Reemplaza la lista de pagos de la diferencia en un cambio en curso."""
+        ...
+
+    def confirmar_cambio(
+        self,
+        cambio_id: UUID,
+        *,
+        actor_id: UUID,
+        pagos: Sequence[DatosPagoVenta | tuple[MedioPago | str, Decimal]] | None = None,
+        tipo_comprobante: TipoComprobanteVenta | str | None = None,
+        doc_tipo: int | None = None,
+        doc_nro: int | None = None,
+    ) -> DatosCambio:
+        """Verifica que el total cubra el saldo y los pagos la diferencia, emite comprobantes, actualiza stock y persiste (CU 6.2 pasos 7 a 13)."""
+        ...
+
+    def cancelar_cambio(
+        self,
+        cambio_id: UUID,
+        *,
+        actor_id: UUID,
+    ) -> None:
+        """Cancela un cambio en curso salvo que ya se haya emitido la Nota de Credito B en ARCA (CU 6.2 Ext *a)."""
+        ...
+
+    def realizar_cambio(
+        self,
+        *,
+        codigo_prenda_devuelta: str,
+        items_nuevos: Sequence[ItemVentaEntrada | tuple[str, int]],
+        pagos: Sequence[DatosPagoVenta | tuple[MedioPago | str, Decimal]] = (),
+        actor_id: UUID,
+        venta_origen_id: UUID | None = None,
+        es_anterior_al_sistema: bool = False,
+        saldo_a_favor_manual: Decimal | None = None,
+        tipo_comprobante: TipoComprobanteVenta | str = TipoComprobanteVenta.TICKET_NO_FISCAL,
+        doc_tipo: int = DOC_TIPO_CONSUMIDOR_FINAL,
+        doc_nro: int = 0,
+    ) -> DatosCambio:
+        """Ejecuta el flujo completo de un cambio en una sola operacion (CU 6.2)."""
+        ...
+
+    def anular_venta(
+        self,
+        venta_id: UUID,
+        *,
+        actor_id: UUID,
+        doc_tipo: int = DOC_TIPO_CONSUMIDOR_FINAL,
+        doc_nro: int = 0,
+    ) -> DatosAnulacionVenta:
+        """Anula una venta como Administrador con caja abierta, emite NC si fue facturada, repone stock y refleja en la jornada actual (CU 6.10)."""
         ...

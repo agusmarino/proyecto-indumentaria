@@ -1,4 +1,4 @@
-"""Modelos de dominio, tipos de comprobante y DTOs de la parte Ventas (CU 6.1 y 6.14)."""
+"""Modelos de dominio, tipos de comprobante y DTOs de la parte Ventas (CU 6.1, 6.2, 6.10 y 6.14)."""
 
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -6,12 +6,13 @@ from decimal import Decimal
 from enum import StrEnum
 from uuid import UUID
 
+from integracion_arca.modelos import DOC_TIPO_CONSUMIDOR_FINAL
 from logica.caja.modelos import MedioPago
 from logica.ventas.errores import ErrorDatosVentaInvalidos
 
 
 class TipoComprobanteVenta(StrEnum):
-    """Tipos de comprobante elegibles al realizar una venta (CU 6.1 paso 4)."""
+    """Tipos de comprobante elegibles al realizar una venta o cambio (CU 6.1 paso 4, CU 6.2 paso 8)."""
 
     TICKET_NO_FISCAL = "ticket_no_fiscal"
     FACTURA_B = "factura_b"
@@ -46,7 +47,7 @@ MEDIOS_PAGO_VENTA_MVP: tuple[MedioPago, ...] = (
 
 @dataclass(frozen=True)
 class ItemVentaEntrada:
-    """Datos de entrada para agregar un producto a una venta (CU 6.1 paso 2)."""
+    """Datos de entrada para agregar un producto a una venta o cambio (CU 6.1 paso 2, CU 6.2 paso 6)."""
 
     codigo_producto: str
     cantidad: int = 1
@@ -67,6 +68,7 @@ class DatosItemVenta:
     precio_unitario: Decimal
     subtotal: Decimal
     id: UUID | None = None
+    devuelto: bool = False
 
 
 @dataclass(frozen=True)
@@ -82,17 +84,18 @@ class DatosPagoVenta:
 
 @dataclass(frozen=True)
 class DatosComprobanteVenta:
-    """Comprobante emitido para una venta (CU 6.1 paso 9)."""
+    """Comprobante emitido para una venta, cambio o anulacion (CU 6.1, 6.2, 6.10 y 6.14)."""
 
     id: UUID
     venta_id: UUID
-    tipo_comprobante: TipoComprobanteVenta
+    tipo_comprobante: TipoComprobanteVenta | str
     punto_venta: int | None
     numero_comprobante: int
     cae: str | None
     vencimiento_cae: date | None
     importe_total: Decimal
     emitido_en: datetime
+    comprobante_asociado_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -112,11 +115,13 @@ class DatosVentaEnCurso:
     total: Decimal
     total_pagado: Decimal
     saldo_pendiente: Decimal
+    doc_tipo_comprador: int = DOC_TIPO_CONSUMIDOR_FINAL
+    doc_nro_comprador: int = 0
 
 
 @dataclass(frozen=True)
 class DatosVenta:
-    """Representacion inmutable de una venta confirmada y persistida (CU 6.1 pasos 8 y 9)."""
+    """Representacion inmutable de una venta confirmada y persistida (CU 6.1, 6.2 y 6.10)."""
 
     id: UUID
     jornada_id: UUID
@@ -131,3 +136,74 @@ class DatosVenta:
     items: tuple[DatosItemVenta, ...]
     pagos: tuple[DatosPagoVenta, ...]
     comprobante: DatosComprobanteVenta
+    es_cambio: bool = False
+    venta_origen_id: UUID | None = None
+    codigo_prenda_devuelta: str | None = None
+    saldo_a_favor_aplicado: Decimal = Decimal("0.00")
+    anulada_en: datetime | None = None
+    anulada_por_id: UUID | None = None
+    jornada_anulacion_id: UUID | None = None
+    nota_credito: DatosComprobanteVenta | None = None
+
+
+@dataclass(frozen=True)
+class DatosPrendaDevuelta:
+    """Datos de la prenda devuelta por el cliente en un cambio de mercaderia (CU 6.2 pasos 4, 5 y Ext 2c)."""
+
+    codigo_producto: str
+    nombre: str
+    talle: str
+    saldo_a_favor: Decimal
+    valor_venta_original: Decimal | None = None
+    es_anterior_al_sistema: bool = False
+    item_venta_origen_id: UUID | None = None
+
+
+@dataclass(frozen=True)
+class DatosCambioEnCurso:
+    """Estado inmutable de un cambio en curso antes de confirmarse (CU 6.2 pasos 1 a 9)."""
+
+    id: UUID
+    jornada_id: UUID
+    usuario_id: UUID
+    venta_origen_id: UUID | None
+    prenda_devuelta: DatosPrendaDevuelta | None
+    es_anterior_al_sistema: bool
+    requiere_nota_credito: bool
+    nota_credito_emitida: bool
+    items_nuevos: tuple[DatosItemVenta, ...]
+    pagos: tuple[DatosPagoVenta, ...]
+    tipo_comprobante: TipoComprobanteVenta
+    subtotal_lista: Decimal
+    descuento_total: Decimal
+    subtotal: Decimal
+    recargo_total: Decimal
+    total: Decimal
+    saldo_a_favor: Decimal
+    diferencia_a_pagar: Decimal
+    total_pagado: Decimal
+    saldo_pendiente: Decimal
+    doc_tipo_comprador: int = DOC_TIPO_CONSUMIDOR_FINAL
+    doc_nro_comprador: int = 0
+
+
+@dataclass(frozen=True)
+class DatosCambio:
+    """Resultado inmutable de un cambio de mercaderia confirmado y persistido (CU 6.2 pasos 10 a 13)."""
+
+    venta_nueva: DatosVenta
+    venta_origen_id: UUID | None
+    prenda_devuelta: DatosPrendaDevuelta
+    saldo_a_favor_aplicado: Decimal
+    diferencia_abonada: Decimal
+    nota_credito: DatosComprobanteVenta | None = None
+
+
+@dataclass(frozen=True)
+class DatosAnulacionVenta:
+    """Resultado inmutable de la anulacion de una venta (CU 6.10 pasos 4 a 6)."""
+
+    venta: DatosVenta
+    jornada_anulacion_id: UUID
+    nota_credito: DatosComprobanteVenta | None
+    items_stock_repuesto: tuple[tuple[str, int], ...]

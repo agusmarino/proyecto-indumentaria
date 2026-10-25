@@ -381,17 +381,16 @@ def test_escenario_principal_y_extension_4a_ticket_no_fiscal(
     assert en_curso.subtotal == Decimal("81000.00")
     assert en_curso.total == Decimal("81000.00")
 
-    # Paso 4 y Extension 4a: El Vendedor elige ticket no fiscal
+    # Paso 4 y Extension 4a: El Vendedor puede alternar entre factura_b y ticket_no_fiscal
+    en_curso = servicio_ventas.seleccionar_comprobante_venta(
+        en_curso.id, TipoComprobanteVenta.FACTURA_B, actor_id=vendedor_id
+    )
+    assert en_curso.tipo_comprobante == TipoComprobanteVenta.FACTURA_B
+
     en_curso = servicio_ventas.seleccionar_comprobante_venta(
         en_curso.id, TipoComprobanteVenta.TICKET_NO_FISCAL, actor_id=vendedor_id
     )
     assert en_curso.tipo_comprobante == TipoComprobanteVenta.TICKET_NO_FISCAL
-
-    # En Etapa 07 (sin ARCA), elegir factura_b lanza ErrorComprobanteNoSoportado
-    with pytest.raises(ErrorComprobanteNoSoportado):
-        servicio_ventas.seleccionar_comprobante_venta(
-            en_curso.id, TipoComprobanteVenta.FACTURA_B, actor_id=vendedor_id
-        )
 
     # Paso 5: El Vendedor registra el pago con un medio que cubre el total
     en_curso = servicio_ventas.registrar_pago_en_venta(

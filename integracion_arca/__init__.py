@@ -1,8 +1,80 @@
-"""Componente de Integracion con ARCA."""
+"""Componente de Integracion con ARCA (Subfuncion 6.14)."""
 
+from integracion_arca.cliente_ws import (
+    ClienteServiciosWebARCA,
+    construir_xml_tra,
+    firmar_tra_cms,
+)
+from integracion_arca.errores import (
+    ErrorAutenticacionARCA,
+    ErrorComprobanteRechazadoARCA,
+    ErrorComunicacionARCA,
+    ErrorConfiguracionARCA,
+    ErrorDatosComprobanteARCA,
+    ErrorIdentificacionCompradorRequeridaARCA,
+    ErrorIntegracionARCA,
+)
+from integracion_arca.modelos import (
+    CODIGO_ALICUOTA_IVA_21_ARCA,
+    CODIGO_CONCEPTO_PRODUCTOS_ARCA,
+    CODIGO_FACTURA_B_ARCA,
+    CODIGO_NOTA_CREDITO_B_ARCA,
+    CONDICION_IVA_CONSUMIDOR_FINAL_ID,
+    COTIZACION_PESOS_ARCA,
+    DIVISOR_IVA_21,
+    DOC_TIPO_CONSUMIDOR_FINAL,
+    DOC_TIPO_CUIL,
+    DOC_TIPO_CUIT,
+    DOC_TIPO_DNI,
+    MONEDA_PESOS_ARCA,
+    TASA_IVA_21,
+    TIPOS_DOCUMENTO_PERMITIDOS_ARCA,
+    ComprobanteAsociadoARCA,
+    ComprobanteEmitidoARCA,
+    CredencialesWSAA,
+    SolicitudComprobanteARCA,
+    TipoComprobanteFiscal,
+)
 from integracion_arca.protocolo import EmisionComprobantes, ServiciosWebARCA
+from integracion_arca.servicio import (
+    ServicioEmisionComprobantes,
+    SimuladorServiciosWebARCA,
+    calcular_importes_comprobante_b,
+)
 
 __all__ = [
+    "CODIGO_ALICUOTA_IVA_21_ARCA",
+    "CODIGO_CONCEPTO_PRODUCTOS_ARCA",
+    "CODIGO_FACTURA_B_ARCA",
+    "CODIGO_NOTA_CREDITO_B_ARCA",
+    "CONDICION_IVA_CONSUMIDOR_FINAL_ID",
+    "COTIZACION_PESOS_ARCA",
+    "ClienteServiciosWebARCA",
+    "ComprobanteAsociadoARCA",
+    "ComprobanteEmitidoARCA",
+    "CredencialesWSAA",
+    "DIVISOR_IVA_21",
+    "DOC_TIPO_CONSUMIDOR_FINAL",
+    "DOC_TIPO_CUIL",
+    "DOC_TIPO_CUIT",
+    "DOC_TIPO_DNI",
     "EmisionComprobantes",
+    "ErrorAutenticacionARCA",
+    "ErrorComprobanteRechazadoARCA",
+    "ErrorComunicacionARCA",
+    "ErrorConfiguracionARCA",
+    "ErrorDatosComprobanteARCA",
+    "ErrorIdentificacionCompradorRequeridaARCA",
+    "ErrorIntegracionARCA",
+    "MONEDA_PESOS_ARCA",
+    "ServicioEmisionComprobantes",
     "ServiciosWebARCA",
+    "SimuladorServiciosWebARCA",
+    "SolicitudComprobanteARCA",
+    "TASA_IVA_21",
+    "TIPOS_DOCUMENTO_PERMITIDOS_ARCA",
+    "TipoComprobanteFiscal",
+    "calcular_importes_comprobante_b",
+    "construir_xml_tra",
+    "firmar_tra_cms",
 ]
