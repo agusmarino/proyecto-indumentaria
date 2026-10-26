@@ -1,0 +1,680 @@
+"""Implementacion de la interfaz Impresion para impresora termica USB (ESC/POS 80 mm) y doble de prueba."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+import importlib
+import logging
+from typing import Protocol, runtime_checkable
+from uuid import UUID
+
+from configuracion import Configuracion, ZONA_HORARIA
+from integracion_arca.modelos import TipoComprobanteFiscal
+from logica.caja.modelos import MedioPago
+from logica.ventas.errores import (
+    ErrorDatosVentaInvalidos,
+    ErrorImpresionComprobante,
+)
+from logica.ventas.modelos import (
+    DatosComprobanteVenta,
+    DatosVenta,
+    TipoComprobanteVenta,
+)
+from logica.ventas.protocolo import Impresion
+
+logger = logging.getLogger("indumentaria.logica.ventas.impresion")
+
+ANCHO_TERMICO_80MM: int = 48
+_CUANTIZACION_MONEDA = Decimal("0.01")
+_CERO = Decimal("0.00")
+
+_ETIQUETAS_MEDIO_PAGO: dict[str, str] = {
+    MedioPago.EFECTIVO.value: "Efectivo",
+    MedioPago.DEBITO.value: "Debito",
+    MedioPago.CREDITO_1_PAGO.value: "Credito 1 pago",
+    MedioPago.CREDITO_CUOTAS.value: "Credito cuotas",
+    MedioPago.QR.value: "QR",
+    MedioPago.TRANSFERENCIA.value: "Transferencia",
+}
+
+
+def _formatear_importe(valor: Decimal) -> str:
+    """Formatea un Decimal monetario a 2 decimales (prohibiendo float)."""
+    if isinstance(valor, float) or not isinstance(valor, Decimal):
+        raise ErrorDatosVentaInvalidos(
+            "Los importes para impresion deben expresarse como Decimal."
+        )
+    cuantizado = valor.quantize(_CUANTIZACION_MONEDA)
+    return f"${cuantizado:.2f}"
+
+
+def _formatear_fecha_hora_ba(instante: datetime) -> str:
+    """Formatea una fecha y hora en la zona horaria de Buenos Aires."""
+    if instante.tzinfo is None:
+        en_ba = instante.replace(tzinfo=ZONA_HORARIA)
+    else:
+        en_ba = instante.astimezone(ZONA_HORARIA)
+    return en_ba.strftime("%d/%m/%Y %H:%M:%S")
+
+
+def _formatear_fecha(fecha: date) -> str:
+    """Formatea una fecha en formato DD/MM/AAAA."""
+    return fecha.strftime("%d/%m/%Y")
+
+
+def _normalizar_tipo_comprobante_str(
+    tipo: TipoComprobanteVenta | str,
+) -> str:
+    """Normaliza el valor de tipo de comprobante a cadena en minusculas."""
+    if isinstance(tipo, TipoComprobanteVenta):
+        return tipo.value
+    if hasattr(tipo, "value"):
+        return str(getattr(tipo, "value")).strip().lower()
+    return str(tipo).strip().lower()
+
+
+@dataclass(frozen=True)
+class DatosComercioImpresion:
+    """Datos del comercio e impresora utilizados para encabezar y cerrar los comprobantes."""
+
+    nombre_comercio: str = "TIENDA DE INDUMENTARIA"
+    razon_social: str = "Tienda de Indumentaria S.R.L."
+    cuit: str = "30-00000000-0"
+    domicilio: str = "Local Comercial"
+    condicion_iva: str = "IVA Responsable Inscripto"
+    leyenda_pie: str = (
+        "Gracias por su compra - Cambios con etiqueta y comprobante"
+    )
+    ancho_columnas: int = ANCHO_TERMICO_80MM
+
+    @classmethod
+    def desde_configuracion(cls, cfg: Configuracion) -> "DatosComercioImpresion":
+        """Construye los datos comerciales de impresion a partir de Configuracion."""
+        return cls(
+            nombre_comercio=cfg.comercio_nombre,
+            razon_social=cfg.comercio_razon_social,
+            cuit=cfg.comercio_cuit,
+            domicilio=cfg.comercio_domicilio,
+            condicion_iva=cfg.comercio_condicion_iva,
+            leyenda_pie=cfg.comercio_leyenda_pie,
+            ancho_columnas=cfg.impresora_ancho_columnas,
+        )
+
+
+@dataclass(frozen=True)
+class ComprobanteFormateado:
+    """Representacion inmutable de un comprobante listo para enviar a la impresora termica."""
+
+    comprobante_id: UUID
+    venta_id: UUID
+    tipo_comprobante: str
+    numero_comprobante: int
+    punto_venta: int | None
+    cae: str | None
+    importe_total: Decimal
+    lineas: tuple[str, ...]
+    texto: str
+
+
+class FormateadorComprobanteTermico:
+    """Formatea comprobantes (Ticket no fiscal, Factura B y Nota de Credito B) para rollo termico de 80 mm (48 columnas)."""
+
+    def __init__(
+        self,
+        datos_comercio: DatosComercioImpresion | None = None,
+    ) -> None:
+        self._comercio = (
+            datos_comercio
+            if datos_comercio is not None
+            else DatosComercioImpresion()
+        )
+        if self._comercio.ancho_columnas < 24:
+            raise ErrorDatosVentaInvalidos(
+                "El ancho del comprobante termico debe ser de al menos 24 columnas."
+            )
+
+    @property
+    def ancho_columnas(self) -> int:
+        """Ancho maximo en caracteres por linea (48 para rollo de 80 mm)."""
+        return self._comercio.ancho_columnas
+
+    def formatear(
+        self,
+        comprobante: DatosComprobanteVenta,
+        venta: DatosVenta,
+    ) -> ComprobanteFormateado:
+        """Genera el comprobante formateado segun su tipo (ticket_no_fiscal, factura_b o nota_credito_b)."""
+        tipo = _normalizar_tipo_comprobante_str(comprobante.tipo_comprobante)
+        if tipo == TipoComprobanteVenta.TICKET_NO_FISCAL.value:
+            lineas = self._formatear_ticket_no_fiscal(comprobante, venta)
+        elif tipo == TipoComprobanteVenta.FACTURA_B.value:
+            lineas = self._formatear_factura_b(comprobante, venta)
+        elif tipo == TipoComprobanteFiscal.NOTA_CREDITO_B.value:
+            lineas = self._formatear_nota_credito_b(comprobante, venta)
+        else:
+            raise ErrorDatosVentaInvalidos(
+                f"Tipo de comprobante no soportado para impresion: '{tipo}'."
+            )
+
+        lineas_ajustadas = tuple(self._ajustar_linea(linea) for linea in lineas)
+        texto = "\n".join(lineas_ajustadas) + "\n"
+        return ComprobanteFormateado(
+            comprobante_id=comprobante.id,
+            venta_id=venta.id,
+            tipo_comprobante=tipo,
+            numero_comprobante=comprobante.numero_comprobante,
+            punto_venta=comprobante.punto_venta,
+            cae=comprobante.cae,
+            importe_total=comprobante.importe_total.quantize(_CUANTIZACION_MONEDA),
+            lineas=lineas_ajustadas,
+            texto=texto,
+        )
+
+    def _formatear_ticket_no_fiscal(
+        self,
+        comprobante: DatosComprobanteVenta,
+        venta: DatosVenta,
+    ) -> list[str]:
+        lineas: list[str] = [
+            self._separador("="),
+            self._centrar(self._comercio.nombre_comercio),
+            self._centrar(self._comercio.domicilio),
+            self._separador("-"),
+            self._centrar("TICKET NO FISCAL"),
+            self._centrar("DOCUMENTO NO VALIDO COMO FACTURA"),
+            self._separador("-"),
+            self._dos_columnas(
+                "Ticket Nro:",
+                f"{comprobante.numero_comprobante:08d}",
+            ),
+            self._dos_columnas(
+                "Fecha:",
+                _formatear_fecha_hora_ba(comprobante.emitido_en),
+            ),
+        ]
+        if venta.es_cambio:
+            lineas.append(self._centrar("OPERACION DE CAMBIO DE MERCADERIA"))
+            if venta.codigo_prenda_devuelta:
+                lineas.append(
+                    self._dos_columnas(
+                        "Prenda devuelta:",
+                        venta.codigo_prenda_devuelta,
+                    )
+                )
+
+        lineas.extend(self._bloque_items_y_totales(venta))
+        lineas.extend(self._bloque_pie_comercial())
+        return lineas
+
+    def _formatear_factura_b(
+        self,
+        comprobante: DatosComprobanteVenta,
+        venta: DatosVenta,
+    ) -> list[str]:
+        pto_vta = comprobante.punto_venta or 1
+        numeracion = f"{pto_vta:04d}-{comprobante.numero_comprobante:08d}"
+
+        lineas: list[str] = [
+            self._separador("="),
+            self._centrar(self._comercio.nombre_comercio),
+            self._centrar(self._comercio.razon_social),
+            self._dos_columnas("CUIT:", self._comercio.cuit),
+            self._ajustar_linea(f"Domicilio: {self._comercio.domicilio}"),
+            self._ajustar_linea(f"Cond. IVA: {self._comercio.condicion_iva}"),
+            self._separador("-"),
+            self._centrar("FACTURA B - COD. 006"),
+            self._dos_columnas("Comprobante:", numeracion),
+            self._dos_columnas(
+                "Fecha:",
+                _formatear_fecha_hora_ba(comprobante.emitido_en),
+            ),
+            self._dos_columnas("Receptor:", "Consumidor Final"),
+        ]
+        if venta.es_cambio:
+            lineas.append(self._centrar("CAMBIO DE MERCADERIA"))
+            if venta.codigo_prenda_devuelta:
+                lineas.append(
+                    self._dos_columnas(
+                        "Prenda devuelta:",
+                        venta.codigo_prenda_devuelta,
+                    )
+                )
+
+        lineas.extend(self._bloque_items_y_totales(venta))
+        lineas.extend(self._bloque_fiscal_cae(comprobante))
+        lineas.extend(self._bloque_pie_comercial())
+        return lineas
+
+    def _formatear_nota_credito_b(
+        self,
+        comprobante: DatosComprobanteVenta,
+        venta: DatosVenta,
+    ) -> list[str]:
+        pto_vta = comprobante.punto_venta or 1
+        numeracion = f"{pto_vta:04d}-{comprobante.numero_comprobante:08d}"
+
+        lineas: list[str] = [
+            self._separador("="),
+            self._centrar(self._comercio.nombre_comercio),
+            self._centrar(self._comercio.razon_social),
+            self._dos_columnas("CUIT:", self._comercio.cuit),
+            self._ajustar_linea(f"Domicilio: {self._comercio.domicilio}"),
+            self._ajustar_linea(f"Cond. IVA: {self._comercio.condicion_iva}"),
+            self._separador("-"),
+            self._centrar("NOTA DE CREDITO B - COD. 008"),
+            self._dos_columnas("Nota Credito:", numeracion),
+            self._dos_columnas(
+                "Fecha:",
+                _formatear_fecha_hora_ba(comprobante.emitido_en),
+            ),
+            self._dos_columnas("Receptor:", "Consumidor Final"),
+            self._separador("-"),
+        ]
+
+        if venta.estado == "anulada":
+            lineas.append(self._centrar("CONCEPTO: ANULACION DE VENTA"))
+            if (
+                venta.comprobante.id != comprobante.id
+                and _normalizar_tipo_comprobante_str(
+                    venta.comprobante.tipo_comprobante
+                )
+                == TipoComprobanteVenta.FACTURA_B.value
+            ):
+                pv_orig = venta.comprobante.punto_venta or pto_vta
+                nro_orig = (
+                    f"{pv_orig:04d}-{venta.comprobante.numero_comprobante:08d}"
+                )
+                lineas.append(self._dos_columnas("Factura B orig.:", nro_orig))
+            for item in venta.items:
+                if not item.devuelto:
+                    desc = f"{item.codigo_producto} {item.nombre} ({item.talle})"
+                    lineas.append(self._ajustar_linea(desc))
+                    lineas.append(
+                        self._dos_columnas(
+                            f"  {item.cantidad} x {_formatear_importe(item.precio_unitario)}",
+                            _formatear_importe(item.subtotal),
+                        )
+                    )
+        else:
+            lineas.append(self._centrar("CONCEPTO: DEVOLUCION POR CAMBIO"))
+            if venta.codigo_prenda_devuelta:
+                lineas.append(
+                    self._dos_columnas(
+                        "Prenda devuelta:",
+                        venta.codigo_prenda_devuelta,
+                    )
+                )
+            lineas.append(
+                self._dos_columnas(
+                    "Valor orig. acreditado:",
+                    _formatear_importe(comprobante.importe_total),
+                )
+            )
+
+        lineas.extend(
+            [
+                self._separador("-"),
+                self._dos_columnas(
+                    "TOTAL ACREDITADO:",
+                    _formatear_importe(comprobante.importe_total),
+                ),
+            ]
+        )
+        lineas.extend(self._bloque_fiscal_cae(comprobante))
+        lineas.extend(self._bloque_pie_comercial())
+        return lineas
+
+    def _bloque_items_y_totales(self, venta: DatosVenta) -> list[str]:
+        lineas: list[str] = [
+            self._separador("-"),
+            self._dos_columnas("ARTICULO / TALLE", "IMPORTE"),
+            self._separador("-"),
+        ]
+        for item in venta.items:
+            encabezado_item = (
+                f"{item.codigo_producto} {item.nombre} [{item.talle}]"
+            )
+            lineas.append(self._ajustar_linea(encabezado_item))
+            detalle_cant = (
+                f"  {item.cantidad} x {_formatear_importe(item.precio_unitario)}"
+            )
+            lineas.append(
+                self._dos_columnas(
+                    detalle_cant,
+                    _formatear_importe(item.subtotal),
+                )
+            )
+
+        lineas.append(self._separador("-"))
+        if venta.descuento_total > _CERO:
+            lineas.append(
+                self._dos_columnas(
+                    "Subtotal lista:",
+                    _formatear_importe(venta.subtotal_lista),
+                )
+            )
+            lineas.append(
+                self._dos_columnas(
+                    "Descuento:",
+                    f"-{_formatear_importe(venta.descuento_total)}",
+                )
+            )
+
+        if venta.recargo_total > _CERO:
+            lineas.append(
+                self._dos_columnas(
+                    "Subtotal:",
+                    _formatear_importe(venta.subtotal),
+                )
+            )
+            lineas.append(
+                self._dos_columnas(
+                    "Recargo:",
+                    _formatear_importe(venta.recargo_total),
+                )
+            )
+
+        lineas.append(
+            self._dos_columnas(
+                "TOTAL:",
+                _formatear_importe(venta.total),
+            )
+        )
+
+        if venta.es_cambio and venta.saldo_a_favor_aplicado > _CERO:
+            diferencia = max(
+                _CERO,
+                (venta.total - venta.saldo_a_favor_aplicado).quantize(
+                    _CUANTIZACION_MONEDA
+                ),
+            )
+            lineas.append(
+                self._dos_columnas(
+                    "Saldo a favor:",
+                    f"-{_formatear_importe(venta.saldo_a_favor_aplicado)}",
+                )
+            )
+            lineas.append(
+                self._dos_columnas(
+                    "Diferencia abonada:",
+                    _formatear_importe(diferencia),
+                )
+            )
+
+        if venta.pagos:
+            lineas.append(self._separador("-"))
+            lineas.append(self._ajustar_linea("Medios de pago:"))
+            for pago in venta.pagos:
+                clave = (
+                    pago.medio_pago.value
+                    if hasattr(pago.medio_pago, "value")
+                    else str(pago.medio_pago)
+                )
+                etiqueta = _ETIQUETAS_MEDIO_PAGO.get(clave, clave)
+                if pago.cuotas > 1:
+                    etiqueta = f"{etiqueta} ({pago.cuotas} cuotas)"
+                lineas.append(
+                    self._dos_columnas(
+                        f"  {etiqueta}",
+                        _formatear_importe(pago.importe),
+                    )
+                )
+
+        return lineas
+
+    def _bloque_fiscal_cae(
+        self,
+        comprobante: DatosComprobanteVenta,
+    ) -> list[str]:
+        lineas: list[str] = [
+            self._separador("-"),
+            self._dos_columnas("CAE:", comprobante.cae or "-"),
+        ]
+        if comprobante.vencimiento_cae is not None:
+            lineas.append(
+                self._dos_columnas(
+                    "Vto. CAE:",
+                    _formatear_fecha(comprobante.vencimiento_cae),
+                )
+            )
+        lineas.append(self._centrar("Comprobante Autorizado - ARCA"))
+        return lineas
+
+    def _bloque_pie_comercial(self) -> list[str]:
+        lineas: list[str] = [self._separador("-")]
+        for fragmento in self._dividir_texto(self._comercio.leyenda_pie):
+            lineas.append(self._centrar(fragmento))
+        lineas.append(self._separador("="))
+        return lineas
+
+    def _separador(self, caracter: str = "-") -> str:
+        return (caracter[0] if caracter else "-") * self.ancho_columnas
+
+    def _ajustar_linea(self, texto: str) -> str:
+        limpio = texto.replace("\r", "").replace("\n", " ")
+        return limpio[: self.ancho_columnas]
+
+    def _centrar(self, texto: str) -> str:
+        recortado = self._ajustar_linea(texto.strip())
+        return recortado.center(self.ancho_columnas).rstrip()
+
+    def _dos_columnas(self, izquierda: str, derecha: str) -> str:
+        der = derecha.strip()
+        izq = izquierda.rstrip()
+        ancho = self.ancho_columnas
+        if len(der) >= ancho:
+            return der[:ancho]
+        max_izq = max(1, ancho - len(der) - 1)
+        if len(izq) > max_izq:
+            izq = izq[:max_izq]
+        espacios = ancho - len(izq) - len(der)
+        return f"{izq}{' ' * espacios}{der}"
+
+    def _dividir_texto(self, texto: str) -> list[str]:
+        palabras = texto.strip().split()
+        if not palabras:
+            return [""]
+        resultado: list[str] = []
+        actual = palabras[0][: self.ancho_columnas]
+        for palabra in palabras[1:]:
+            candidata = f"{actual} {palabra}"
+            if len(candidata) <= self.ancho_columnas:
+                actual = candidata
+            else:
+                resultado.append(actual)
+                actual = palabra[: self.ancho_columnas]
+        resultado.append(actual)
+        return resultado
+
+
+@runtime_checkable
+class DispositivoEscpos(Protocol):
+    """Protocolo minimo del transporte de impresion ESC/POS (compatible con escpos.printer.Usb)."""
+
+    def text(self, txt: str) -> None:
+        """Envia texto al buffer de la impresora termica."""
+        ...
+
+    def cut(self) -> None:
+        """Ejecuta el comando ESC/POS de corte de papel."""
+        ...
+
+    def close(self) -> None:
+        """Libera la conexion USB con la impresora."""
+        ...
+
+
+def crear_dispositivo_usb_escpos(
+    *,
+    id_vendor: int | None,
+    id_product: int | None,
+    in_ep: int = 0x82,
+    out_ep: int = 0x01,
+) -> DispositivoEscpos:
+    """Instancia el adaptador USB de python-escpos de forma perezosa."""
+    if id_vendor is None or id_product is None:
+        raise ErrorImpresionComprobante(
+            "La impresora termica USB requiere configurar IMPRESORA_USB_ID_VENDOR e IMPRESORA_USB_ID_PRODUCT."
+        )
+    try:
+        modulo_printer = importlib.import_module("escpos.printer")
+        clase_usb = getattr(modulo_printer, "Usb")
+    except Exception as exc:
+        raise ErrorImpresionComprobante(
+            f"No se pudo cargar la libreria de impresion python-escpos: {exc}"
+        ) from exc
+
+    try:
+        dispositivo: DispositivoEscpos = clase_usb(
+            idVendor=id_vendor,
+            idProduct=id_product,
+            in_ep=in_ep,
+            out_ep=out_ep,
+        )
+        return dispositivo
+    except Exception as exc:
+        raise ErrorImpresionComprobante(
+            f"No se pudo conectar con la impresora termica USB "
+            f"(vendor=0x{id_vendor:04x}, product=0x{id_product:04x}): {exc}"
+        ) from exc
+
+
+class ImpresoraTermicaEscpos:
+    """Implementacion de la interfaz ``Impresion`` para impresora termica USB de 80 mm con python-escpos."""
+
+    def __init__(
+        self,
+        *,
+        datos_comercio: DatosComercioImpresion | None = None,
+        fabrica_dispositivo: Callable[[], DispositivoEscpos] | None = None,
+        id_vendor: int | None = None,
+        id_product: int | None = None,
+        in_ep: int = 0x82,
+        out_ep: int = 0x01,
+    ) -> None:
+        self._formateador = FormateadorComprobanteTermico(datos_comercio)
+        if fabrica_dispositivo is not None:
+            self._fabrica_dispositivo = fabrica_dispositivo
+        else:
+            self._fabrica_dispositivo = lambda: crear_dispositivo_usb_escpos(
+                id_vendor=id_vendor,
+                id_product=id_product,
+                in_ep=in_ep,
+                out_ep=out_ep,
+            )
+
+    @classmethod
+    def desde_configuracion(
+        cls,
+        cfg: Configuracion,
+        *,
+        fabrica_dispositivo: Callable[[], DispositivoEscpos] | None = None,
+    ) -> "ImpresoraTermicaEscpos":
+        """Crea la impresora termica a partir de la Configuracion general del sistema."""
+        return cls(
+            datos_comercio=DatosComercioImpresion.desde_configuracion(cfg),
+            fabrica_dispositivo=fabrica_dispositivo,
+            id_vendor=cfg.impresora_usb_id_vendor,
+            id_product=cfg.impresora_usb_id_product,
+            in_ep=cfg.impresora_usb_in_ep,
+            out_ep=cfg.impresora_usb_out_ep,
+        )
+
+    @property
+    def formateador(self) -> FormateadorComprobanteTermico:
+        """Devuelve el formateador de comprobantes termicos asociado."""
+        return self._formateador
+
+    def imprimir_comprobante(
+        self,
+        comprobante: DatosComprobanteVenta,
+        venta: DatosVenta,
+    ) -> None:
+        """Formatea y envia a la impresora termica USB el comprobante (y la Nota de Credito B si es un cambio facturado)."""
+        comprobantes_a_emitir: list[ComprobanteFormateado] = []
+        if (
+            venta.es_cambio
+            and venta.nota_credito is not None
+            and comprobante.id != venta.nota_credito.id
+        ):
+            comprobantes_a_emitir.append(
+                self._formateador.formatear(venta.nota_credito, venta)
+            )
+        comprobantes_a_emitir.append(
+            self._formateador.formatear(comprobante, venta)
+        )
+
+        dispositivo = self._fabrica_dispositivo()
+        try:
+            for doc in comprobantes_a_emitir:
+                dispositivo.text(doc.texto)
+                dispositivo.cut()
+                logger.info(
+                    "Comprobante impreso en impresora termica (tipo=%s, nro=%d, venta_id=%s).",
+                    doc.tipo_comprobante,
+                    doc.numero_comprobante,
+                    doc.venta_id,
+                )
+        except ErrorImpresionComprobante:
+            raise
+        except Exception as exc:
+            raise ErrorImpresionComprobante(
+                f"Fallo al enviar datos a la impresora termica USB: {exc}"
+            ) from exc
+        finally:
+            cerrar = getattr(dispositivo, "close", None)
+            if callable(cerrar):
+                try:
+                    cerrar()
+                except Exception:
+                    logger.debug(
+                        "Error menor al cerrar la conexion USB de la impresora.",
+                        exc_info=True,
+                    )
+
+
+class DobleImpresion:
+    """Doble de prueba para la interfaz requerida ``Impresion`` (permite desarrollar y probar sin impresora)."""
+
+    def __init__(
+        self,
+        *,
+        datos_comercio: DatosComercioImpresion | None = None,
+    ) -> None:
+        self._formateador = FormateadorComprobanteTermico(datos_comercio)
+        self.comprobantes_impresos: list[tuple[DatosComprobanteVenta, DatosVenta]] = []
+        self.tickets_formateados: list[ComprobanteFormateado] = []
+        self.fallar_impresion: bool = False
+        self.mensaje_falla: str = "Impresora termica USB desconectada o sin papel"
+
+    @property
+    def formateador(self) -> FormateadorComprobanteTermico:
+        """Devuelve el formateador termico utilizado por el doble de prueba."""
+        return self._formateador
+
+    def imprimir_comprobante(
+        self,
+        comprobante: DatosComprobanteVenta,
+        venta: DatosVenta,
+    ) -> None:
+        """Registra en memoria el comprobante emitido y su formato termico de 80 mm para verificacion en pruebas."""
+        if self.fallar_impresion:
+            raise ErrorImpresionComprobante(self.mensaje_falla)
+
+        if (
+            venta.es_cambio
+            and venta.nota_credito is not None
+            and comprobante.id != venta.nota_credito.id
+        ):
+            self.tickets_formateados.append(
+                self._formateador.formatear(venta.nota_credito, venta)
+            )
+
+        self.tickets_formateados.append(
+            self._formateador.formatear(comprobante, venta)
+        )
+        self.comprobantes_impresos.append((comprobante, venta))
+
+
+assert isinstance(DobleImpresion(), Impresion)

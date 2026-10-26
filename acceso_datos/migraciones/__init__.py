@@ -1,11 +1,30 @@
 """Utilidades para ejecutar las migraciones de Alembic programaticamente."""
 
+import logging
 from pathlib import Path
+import re
+import sys
 
 from alembic import command
 from alembic.config import Config
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 
-RUTA_MIGRACIONES = Path(__file__).resolve().parent
+logger = logging.getLogger("indumentaria.acceso_datos.migraciones")
+
+_PATRON_NOMBRE_BD = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def obtener_ruta_migraciones() -> Path:
+    """Devuelve el directorio de migraciones (en codigo fuente o dentro del bundle PyInstaller)."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        ruta_bundle = Path(getattr(sys, "_MEIPASS")) / "acceso_datos" / "migraciones"
+        if ruta_bundle.exists():
+            return ruta_bundle
+    return Path(__file__).resolve().parent
+
+
+RUTA_MIGRACIONES = obtener_ruta_migraciones()
 
 
 def construir_config_alembic(url_bd: str) -> Config:
@@ -14,15 +33,65 @@ def construir_config_alembic(url_bd: str) -> Config:
         raise ValueError("La URL de base de datos para migraciones no puede estar vacia.")
 
     cfg = Config()
-    cfg.set_main_option("script_location", str(RUTA_MIGRACIONES))
+    cfg.set_main_option("script_location", str(obtener_ruta_migraciones()))
     cfg.set_main_option("sqlalchemy.url", url_bd)
     return cfg
+
+
+def asegurar_base_datos_existe(
+    url_bd: str,
+    *,
+    base_administrativa: str = "postgres",
+) -> bool:
+    """Verifica si la base de datos de destino existe en PostgreSQL y la crea si no existe.
+
+    Devuelve True si la base fue creada en esta llamada, o False si ya existia.
+    """
+    if not url_bd or not url_bd.strip():
+        raise ValueError("La URL de base de datos no puede estar vacia.")
+
+    url_obj = make_url(url_bd.strip())
+    nombre_bd = url_obj.database
+    if not nombre_bd or not _PATRON_NOMBRE_BD.match(nombre_bd):
+        raise ValueError(
+            f"Nombre de base de datos invalido para aprovisionamiento: '{nombre_bd}'."
+        )
+
+    url_admin = url_obj.set(database=base_administrativa)
+    motor_admin = create_engine(
+        url_admin,
+        isolation_level="AUTOCOMMIT",
+        pool_pre_ping=True,
+        future=True,
+    )
+    try:
+        with motor_admin.connect() as conexion:
+            existe = conexion.scalar(
+                text("SELECT 1 FROM pg_database WHERE datname = :nombre"),
+                {"nombre": nombre_bd},
+            )
+            if existe:
+                logger.info("La base de datos '%s' ya existe.", nombre_bd)
+                return False
+
+            conexion.execute(text(f'CREATE DATABASE "{nombre_bd}"'))
+            logger.info("Base de datos '%s' creada exitosamente.", nombre_bd)
+            return True
+    finally:
+        motor_admin.dispose()
 
 
 def ejecutar_migraciones(url_bd: str, revision: str = "head") -> None:
     """Aplica las migraciones de Alembic hasta la revision indicada."""
     cfg = construir_config_alembic(url_bd)
     command.upgrade(cfg, revision)
+
+
+def inicializar_base_datos(url_bd: str, revision: str = "head") -> bool:
+    """Crea la base de datos si no existe y aplica todas las migraciones hasta la revision indicada."""
+    creada = asegurar_base_datos_existe(url_bd)
+    ejecutar_migraciones(url_bd, revision=revision)
+    return creada
 
 
 def revertir_migraciones(url_bd: str, revision: str = "base") -> None:

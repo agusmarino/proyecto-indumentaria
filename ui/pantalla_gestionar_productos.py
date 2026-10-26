@@ -1,0 +1,362 @@
+"""Pantalla del caso de uso 6.7: Gestionar productos (alta, modificacion y desactivacion)."""
+
+import logging
+
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from logica.catalogo import DatosProductoCatalogo, ErrorCatalogo
+from logica.usuarios import DatosUsuario, ErrorUsuarios
+from ui.contexto import ContextoServiciosUI, formatear_moneda, parsear_decimal
+
+logger = logging.getLogger("indumentaria.ui.gestionar_productos")
+
+
+class PantallaGestionarProductos(QWidget):
+    """Pantalla para alta, modificacion, desactivacion y reactivacion de productos (CU 6.7)."""
+
+    catalogo_actualizado = Signal(object)
+
+    def __init__(
+        self,
+        contexto: ContextoServiciosUI,
+        usuario: DatosUsuario,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._contexto = contexto
+        self._usuario = usuario
+        self.productos_listados: list[DatosProductoCatalogo] = []
+        self.ultimo_producto_operado: DatosProductoCatalogo | None = None
+        self.ultimo_error: str = ""
+        self.ultimo_mensaje: str = ""
+
+        self._construir_interfaz()
+
+    def _construir_interfaz(self) -> None:
+        diseno = QVBoxLayout(self)
+
+        titulo = QLabel("Gestionar productos del catalogo")
+        titulo.setStyleSheet("font-size: 16px; font-weight: bold;")
+        diseno.addWidget(titulo)
+
+        # Busqueda y listado
+        fila_filtro = QHBoxLayout()
+        self.campo_filtro = QLineEdit(self)
+        self.campo_filtro.setPlaceholderText(
+            "Filtrar por codigo, nombre o categoria..."
+        )
+        self.campo_filtro.returnPressed.connect(self.cargar_catalogo)
+        self.casilla_ver_desactivados = QCheckBox(
+            "Ver productos desactivados", self
+        )
+        self.casilla_ver_desactivados.setChecked(True)
+        self.casilla_ver_desactivados.toggled.connect(self.cargar_catalogo)
+        self.boton_refrescar = QPushButton("Actualizar listado", self)
+        self.boton_refrescar.clicked.connect(self.cargar_catalogo)
+
+        fila_filtro.addWidget(self.campo_filtro, stretch=1)
+        fila_filtro.addWidget(self.casilla_ver_desactivados)
+        fila_filtro.addWidget(self.boton_refrescar)
+        diseno.addLayout(fila_filtro)
+
+        self.tabla_productos = QTableWidget(0, 7, self)
+        self.tabla_productos.setHorizontalHeaderLabels(
+            [
+                "Codigo",
+                "Nombre",
+                "Categoria",
+                "Talle",
+                "Precio compra",
+                "Precio venta",
+                "Stock / Estado",
+            ]
+        )
+        self.tabla_productos.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+        self.tabla_productos.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
+        self.tabla_productos.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch
+        )
+        self.tabla_productos.itemSelectionChanged.connect(
+            self._al_seleccionar_producto
+        )
+        diseno.addWidget(self.tabla_productos, stretch=1)
+
+        # Formulario de Alta / Modificacion / Desactivacion
+        grupo_form = QGroupBox(
+            "Datos del producto (Variante A: Alta | Variante B: Modificacion | Variante C: Desactivacion)",
+            self,
+        )
+        formulario = QFormLayout(grupo_form)
+
+        self.campo_codigo = QLineEdit(grupo_form)
+        self.campo_codigo.setPlaceholderText("Codigo unico (producto + talle)")
+        self.campo_nombre = QLineEdit(grupo_form)
+        self.campo_nombre.setPlaceholderText("Nombre del producto")
+        self.campo_categoria = QLineEdit(grupo_form)
+        self.campo_categoria.setPlaceholderText("Categoria")
+        self.campo_talle = QLineEdit(grupo_form)
+        self.campo_talle.setPlaceholderText("Talle")
+        self.campo_precio_compra = QLineEdit(grupo_form)
+        self.campo_precio_compra.setPlaceholderText("0.00")
+        self.campo_precio_venta = QLineEdit(grupo_form)
+        self.campo_precio_venta.setPlaceholderText("0.00")
+
+        formulario.addRow("Codigo:", self.campo_codigo)
+        formulario.addRow("Nombre:", self.campo_nombre)
+        formulario.addRow("Categoria:", self.campo_categoria)
+        formulario.addRow("Talle:", self.campo_talle)
+        formulario.addRow("Precio compra ($):", self.campo_precio_compra)
+        formulario.addRow("Precio venta ($):", self.campo_precio_venta)
+
+        fila_botones = QHBoxLayout()
+        self.boton_crear = QPushButton("Dar de alta (Variante A)", grupo_form)
+        self.boton_crear.clicked.connect(self.ejecutar_alta_producto)
+
+        self.boton_modificar = QPushButton(
+            "Guardar modificacion (Variante B)", grupo_form
+        )
+        self.boton_modificar.clicked.connect(
+            self.ejecutar_modificacion_producto
+        )
+
+        self.boton_desactivar = QPushButton(
+            "Confirmar desactivacion (Variante C)", grupo_form
+        )
+        self.boton_desactivar.clicked.connect(
+            self.ejecutar_desactivacion_producto
+        )
+
+        self.boton_reactivar = QPushButton("Reactivar producto", grupo_form)
+        self.boton_reactivar.clicked.connect(
+            self.ejecutar_reactivacion_producto
+        )
+
+        self.boton_limpiar = QPushButton("Limpiar / Cancelar", grupo_form)
+        self.boton_limpiar.clicked.connect(self.limpiar_formulario)
+
+        fila_botones.addWidget(self.boton_crear)
+        fila_botones.addWidget(self.boton_modificar)
+        fila_botones.addWidget(self.boton_desactivar)
+        fila_botones.addWidget(self.boton_reactivar)
+        fila_botones.addWidget(self.boton_limpiar)
+        formulario.addRow(fila_botones)
+        diseno.addWidget(grupo_form)
+
+        self.etiqueta_estado = QLabel("", self)
+        self.etiqueta_estado.setWordWrap(True)
+        diseno.addWidget(self.etiqueta_estado)
+
+    def actualizar_usuario(self, usuario: DatosUsuario) -> None:
+        """Actualiza el usuario activo en la pantalla."""
+        self._usuario = usuario
+
+    def cargar_catalogo(self) -> list[DatosProductoCatalogo]:
+        """Carga los productos del catalogo en la tabla."""
+        try:
+            productos = self._contexto.gestion_catalogo.consultar_productos(
+                criterio=self.campo_filtro.text(),
+                actor_id=self._usuario.id,
+                incluir_desactivados=self.casilla_ver_desactivados.isChecked(),
+            )
+        except (ErrorCatalogo, ErrorUsuarios) as exc:
+            self._mostrar_error(str(exc))
+            return []
+
+        self.productos_listados = productos
+        self.tabla_productos.setRowCount(len(productos))
+        for fila, prod in enumerate(productos):
+            estado_str = (
+                f"{prod.stock} (Activo)"
+                if prod.activo
+                else f"{prod.stock} (Desactivado)"
+            )
+            valores = [
+                prod.codigo,
+                prod.nombre,
+                prod.categoria,
+                prod.talle,
+                formatear_moneda(prod.precio_compra),
+                formatear_moneda(prod.precio_venta),
+                estado_str,
+            ]
+            for col, texto in enumerate(valores):
+                self.tabla_productos.setItem(
+                    fila, col, QTableWidgetItem(texto)
+                )
+        return productos
+
+    def _al_seleccionar_producto(self) -> None:
+        filas = self.tabla_productos.selectionModel().selectedRows()
+        if not filas:
+            return
+        indice = filas[0].row()
+        if 0 <= indice < len(self.productos_listados):
+            self.cargar_producto_en_formulario(self.productos_listados[indice])
+
+    def cargar_producto_en_formulario(
+        self, prod: DatosProductoCatalogo
+    ) -> None:
+        """Rellena los campos del formulario con los datos de un producto."""
+        self.campo_codigo.setText(prod.codigo)
+        self.campo_nombre.setText(prod.nombre)
+        self.campo_categoria.setText(prod.categoria)
+        self.campo_talle.setText(prod.talle)
+        self.campo_precio_compra.setText(
+            f"{prod.precio_compra:.2f}" if prod.precio_compra is not None else "0.00"
+        )
+        self.campo_precio_venta.setText(f"{prod.precio_venta:.2f}")
+
+    def limpiar_formulario(self) -> None:
+        """Cancela la edicion actual y limpia los campos."""
+        self.campo_codigo.clear()
+        self.campo_nombre.clear()
+        self.campo_categoria.clear()
+        self.campo_talle.clear()
+        self.campo_precio_compra.clear()
+        self.campo_precio_venta.clear()
+        self.tabla_productos.clearSelection()
+
+    def ejecutar_alta_producto(self) -> DatosProductoCatalogo | None:
+        """Variante A: Da de alta un producto nuevo con stock cero."""
+        try:
+            precio_compra = parsear_decimal(
+                self.campo_precio_compra.text(), "precio_compra"
+            )
+            precio_venta = parsear_decimal(
+                self.campo_precio_venta.text(), "precio_venta"
+            )
+        except ValueError as exc:
+            self._mostrar_error(str(exc))
+            return None
+
+        try:
+            creado = self._contexto.gestion_catalogo.crear_producto(
+                codigo=self.campo_codigo.text(),
+                nombre=self.campo_nombre.text(),
+                categoria=self.campo_categoria.text(),
+                talle=self.campo_talle.text(),
+                precio_compra=precio_compra,
+                precio_venta=precio_venta,
+                actor_id=self._usuario.id,
+            )
+        except (ErrorCatalogo, ErrorUsuarios) as exc:
+            logger.warning("Rechazo de alta de producto en UI: %s", exc)
+            self._mostrar_error(str(exc))
+            return None
+
+        self.ultimo_producto_operado = creado
+        self.cargar_catalogo()
+        self._mostrar_exito(
+            f"Producto '{creado.codigo}' ({creado.nombre}) creado con stock {creado.stock}."
+        )
+        self.catalogo_actualizado.emit(creado)
+        return creado
+
+    def ejecutar_modificacion_producto(self) -> DatosProductoCatalogo | None:
+        """Variante B: Modifica los datos y precios de un producto existente."""
+        try:
+            precio_compra = parsear_decimal(
+                self.campo_precio_compra.text(), "precio_compra"
+            )
+            precio_venta = parsear_decimal(
+                self.campo_precio_venta.text(), "precio_venta"
+            )
+        except ValueError as exc:
+            self._mostrar_error(str(exc))
+            return None
+
+        try:
+            modificado = self._contexto.gestion_catalogo.modificar_producto(
+                codigo=self.campo_codigo.text(),
+                actor_id=self._usuario.id,
+                nombre=self.campo_nombre.text(),
+                categoria=self.campo_categoria.text(),
+                talle=self.campo_talle.text(),
+                precio_compra=precio_compra,
+                precio_venta=precio_venta,
+            )
+        except (ErrorCatalogo, ErrorUsuarios) as exc:
+            logger.warning("Rechazo de modificacion de producto en UI: %s", exc)
+            self._mostrar_error(str(exc))
+            return None
+
+        self.ultimo_producto_operado = modificado
+        self.cargar_catalogo()
+        self._mostrar_exito(
+            f"Producto '{modificado.codigo}' modificado. Nuevo precio venta: "
+            f"{formatear_moneda(modificado.precio_venta)}."
+        )
+        self.catalogo_actualizado.emit(modificado)
+        return modificado
+
+    def ejecutar_desactivacion_producto(self) -> DatosProductoCatalogo | None:
+        """Variante C: Desactiva el producto y pone su stock en cero."""
+        codigo = self.campo_codigo.text()
+        try:
+            desactivado = self._contexto.gestion_catalogo.desactivar_producto(
+                codigo=codigo,
+                actor_id=self._usuario.id,
+            )
+        except (ErrorCatalogo, ErrorUsuarios) as exc:
+            logger.warning("Rechazo de desactivacion de producto en UI: %s", exc)
+            self._mostrar_error(str(exc))
+            return None
+
+        self.ultimo_producto_operado = desactivado
+        self.cargar_catalogo()
+        self._mostrar_exito(
+            f"Producto '{desactivado.codigo}' desactivado (stock puesto en {desactivado.stock})."
+        )
+        self.catalogo_actualizado.emit(desactivado)
+        return desactivado
+
+    def ejecutar_reactivacion_producto(self) -> DatosProductoCatalogo | None:
+        """Reactiva un producto previamente desactivado manteniendo su stock en cero."""
+        codigo = self.campo_codigo.text()
+        try:
+            reactivado = self._contexto.gestion_catalogo.reactivar_producto(
+                codigo=codigo,
+                actor_id=self._usuario.id,
+            )
+        except (ErrorCatalogo, ErrorUsuarios) as exc:
+            self._mostrar_error(str(exc))
+            return None
+
+        self.ultimo_producto_operado = reactivado
+        self.cargar_catalogo()
+        self._mostrar_exito(
+            f"Producto '{reactivado.codigo}' reactivado (stock actual: {reactivado.stock})."
+        )
+        self.catalogo_actualizado.emit(reactivado)
+        return reactivado
+
+    def _mostrar_error(self, mensaje: str) -> None:
+        self.ultimo_error = mensaje
+        self.ultimo_mensaje = ""
+        self.etiqueta_estado.setStyleSheet("color: #b91c1c; font-weight: bold;")
+        self.etiqueta_estado.setText(mensaje)
+
+    def _mostrar_exito(self, mensaje: str) -> None:
+        self.ultimo_error = ""
+        self.ultimo_mensaje = mensaje
+        self.etiqueta_estado.setStyleSheet("color: #15803d; font-weight: bold;")
+        self.etiqueta_estado.setText(mensaje)

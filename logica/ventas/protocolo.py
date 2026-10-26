@@ -1,6 +1,7 @@
-"""Protocolos de la parte Ventas de la Logica de negocio (Tabla 2.3 y CU 6.1, 6.2, 6.10, 6.14)."""
+"""Protocolos de la parte Ventas de la Logica de negocio (Tabla 2.3 y CU 6.1, 6.2, 6.10, 6.11, 6.14)."""
 
 from collections.abc import Sequence
+from datetime import date
 from decimal import Decimal
 from typing import Protocol, runtime_checkable
 from uuid import UUID
@@ -18,6 +19,7 @@ from logica.ventas.modelos import (
     DatosCambioEnCurso,
     DatosComprobanteVenta,
     DatosPagoVenta,
+    DatosPromocion,
     DatosVenta,
     DatosVentaEnCurso,
     ItemVentaEntrada,
@@ -103,6 +105,7 @@ class GestionVentas(Protocol):
         importe: Decimal,
         *,
         actor_id: UUID,
+        promocion_id: UUID | None = None,
     ) -> DatosVentaEnCurso:
         """Registra un medio de pago y su importe en la venta en curso (CU 6.1 paso 5 y Subfuncion 6.14)."""
         ...
@@ -264,6 +267,7 @@ class GestionVentas(Protocol):
         importe: Decimal,
         *,
         actor_id: UUID,
+        promocion_id: UUID | None = None,
     ) -> DatosCambioEnCurso:
         """Registra un medio de pago para cubrir la diferencia en un cambio (CU 6.2 paso 9 y Subfuncion 6.14)."""
         ...
@@ -327,3 +331,77 @@ class GestionVentas(Protocol):
     ) -> DatosAnulacionVenta:
         """Anula una venta como Administrador con caja abierta, emite NC si fue facturada, repone stock y refleja en la jornada actual (CU 6.10)."""
         ...
+
+    def reimprimir_comprobante(
+        self,
+        venta_id: UUID,
+        *,
+        actor_id: UUID,
+        tipo_comprobante: TipoComprobanteVenta | str | None = None,
+    ) -> DatosComprobanteVenta:
+        """Reimprime el comprobante de una venta registrada (o su Nota de Credito B asociada)."""
+        ...
+
+    def listar_promociones(
+        self,
+        *,
+        actor_id: UUID,
+        solo_vigentes: bool = False,
+    ) -> list[DatosPromocion]:
+        """Lista las promociones registradas; con solo_vigentes=True omite las desactivadas o vencidas (CU 6.11 paso 2)."""
+        ...
+
+    def obtener_promocion(
+        self,
+        promocion_id: UUID,
+        *,
+        actor_id: UUID,
+    ) -> DatosPromocion:
+        """Devuelve el detalle de una promocion por su identificador (CU 6.11)."""
+        ...
+
+    def crear_promocion(
+        self,
+        *,
+        nombre: str,
+        cuotas: int,
+        porcentaje_recargo: Decimal,
+        actor_id: UUID,
+        medio_pago: MedioPago | str = MedioPago.CREDITO_CUOTAS,
+        fecha_limite: date | None = None,
+    ) -> DatosPromocion:
+        """Crea una promocion de pago en cuotas con recargo como Administrador (CU 6.11 pasos 3 y 4)."""
+        ...
+
+    def modificar_promocion(
+        self,
+        promocion_id: UUID,
+        *,
+        actor_id: UUID,
+        nombre: str | None = None,
+        cuotas: int | None = None,
+        porcentaje_recargo: Decimal | None = None,
+        fecha_limite: date | None = None,
+        limpiar_fecha_limite: bool = False,
+    ) -> DatosPromocion:
+        """Modifica una promocion existente sin alterar las ventas ya registradas (CU 6.11 Variantes)."""
+        ...
+
+    def desactivar_promocion(
+        self,
+        promocion_id: UUID,
+        *,
+        actor_id: UUID,
+    ) -> DatosPromocion:
+        """Desactiva manualmente una promocion antes o despues de su fecha limite (CU 6.11 Variantes)."""
+        ...
+
+    def reactivar_promocion(
+        self,
+        promocion_id: UUID,
+        *,
+        actor_id: UUID,
+    ) -> DatosPromocion:
+        """Reactiva una promocion previamente desactivada siempre que no este vencida (CU 6.11 Variantes)."""
+        ...
+

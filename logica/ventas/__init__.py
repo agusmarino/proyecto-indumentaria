@@ -1,4 +1,4 @@
-"""Parte Ventas de la Logica de negocio (CU 6.1, 6.2, 6.10 y 6.14)."""
+"""Parte Ventas de la Logica de negocio (CU 6.1, 6.2, 6.10, 6.11 y 6.14)."""
 
 from logica.ventas.errores import (
     ErrorCambioEnCursoNoEncontrado,
@@ -9,12 +9,17 @@ from logica.ventas.errores import (
     ErrorEmisionComprobanteARCA,
     ErrorEmisionFacturaARCA,
     ErrorEmisionNotaCreditoARCA,
+    ErrorImpresionComprobante,
     ErrorPagoExcedeTotal,
     ErrorPagoInsuficiente,
     ErrorPagoInvalidoVenta,
     ErrorPrendaDevueltaInvalida,
     ErrorPrendaYaDevuelta,
     ErrorProductoNoDisponibleVenta,
+    ErrorPromocionDuplicada,
+    ErrorPromocionInvalida,
+    ErrorPromocionNoEncontrada,
+    ErrorPromocionNoVigente,
     ErrorStockInsuficienteVenta,
     ErrorVentaEnCursoNoEncontrada,
     ErrorVentaNoEncontrada,
@@ -22,6 +27,8 @@ from logica.ventas.errores import (
     ErrorVentas,
 )
 from logica.ventas.modelos import (
+    CUOTAS_PROMOCION_VALIDAS,
+    MEDIOS_PAGO_VENTA,
     MEDIOS_PAGO_VENTA_MVP,
     DatosAnulacionVenta,
     DatosCambio,
@@ -30,19 +37,34 @@ from logica.ventas.modelos import (
     DatosItemVenta,
     DatosPagoVenta,
     DatosPrendaDevuelta,
+    DatosPromocion,
     DatosVenta,
     DatosVentaEnCurso,
     ItemVentaEntrada,
     TipoComprobanteVenta,
 )
+from logica.ventas.impresion import (
+    ANCHO_TERMICO_80MM,
+    ComprobanteFormateado,
+    DatosComercioImpresion,
+    DispositivoEscpos,
+    DobleImpresion,
+    FormateadorComprobanteTermico,
+    ImpresoraTermicaEscpos,
+    crear_dispositivo_usb_escpos,
+)
 from logica.ventas.protocolo import GestionVentas, Impresion
 from logica.ventas.servicio import (
     DobleEmisionComprobantes,
-    DobleImpresion,
     ServicioVentas,
 )
 
 __all__ = [
+    "ANCHO_TERMICO_80MM",
+    "CUOTAS_PROMOCION_VALIDAS",
+    "ComprobanteFormateado",
+    "DatosComercioImpresion",
+    "DispositivoEscpos",
     "DobleEmisionComprobantes",
     "DobleImpresion",
     "DatosAnulacionVenta",
@@ -52,6 +74,7 @@ __all__ = [
     "DatosItemVenta",
     "DatosPagoVenta",
     "DatosPrendaDevuelta",
+    "DatosPromocion",
     "DatosVenta",
     "DatosVentaEnCurso",
     "ErrorCambioEnCursoNoEncontrado",
@@ -62,21 +85,30 @@ __all__ = [
     "ErrorEmisionComprobanteARCA",
     "ErrorEmisionFacturaARCA",
     "ErrorEmisionNotaCreditoARCA",
+    "ErrorImpresionComprobante",
     "ErrorPagoExcedeTotal",
     "ErrorPagoInsuficiente",
     "ErrorPagoInvalidoVenta",
     "ErrorPrendaDevueltaInvalida",
     "ErrorPrendaYaDevuelta",
     "ErrorProductoNoDisponibleVenta",
+    "ErrorPromocionDuplicada",
+    "ErrorPromocionInvalida",
+    "ErrorPromocionNoEncontrada",
+    "ErrorPromocionNoVigente",
     "ErrorStockInsuficienteVenta",
     "ErrorVentaEnCursoNoEncontrada",
     "ErrorVentaNoEncontrada",
     "ErrorVentaYaAnulada",
     "ErrorVentas",
+    "FormateadorComprobanteTermico",
     "GestionVentas",
+    "ImpresoraTermicaEscpos",
     "Impresion",
     "ItemVentaEntrada",
+    "MEDIOS_PAGO_VENTA",
     "MEDIOS_PAGO_VENTA_MVP",
     "ServicioVentas",
     "TipoComprobanteVenta",
+    "crear_dispositivo_usb_escpos",
 ]

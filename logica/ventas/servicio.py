@@ -1,4 +1,4 @@
-"""Implementacion del servicio de Ventas: Realizar una venta, Realizar un cambio, Anular una venta, Registrar pago y Emitir comprobante fiscal (CU 6.1, 6.2, 6.10 y 6.14)."""
+"""Implementacion del servicio de Ventas: Realizar una venta, Realizar un cambio, Anular una venta, Gestionar promociones, Registrar pago y Emitir comprobante fiscal (CU 6.1, 6.2, 6.10, 6.11 y 6.14)."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -17,6 +17,7 @@ from acceso_datos import (
     Pago,
     Persistencia,
     Producto,
+    Promocion,
     Stock,
     Venta,
 )
@@ -55,18 +56,25 @@ from logica.ventas.errores import (
     ErrorDatosVentaInvalidos,
     ErrorEmisionFacturaARCA,
     ErrorEmisionNotaCreditoARCA,
+    ErrorImpresionComprobante,
     ErrorPagoExcedeTotal,
     ErrorPagoInsuficiente,
     ErrorPagoInvalidoVenta,
     ErrorPrendaDevueltaInvalida,
     ErrorPrendaYaDevuelta,
     ErrorProductoNoDisponibleVenta,
+    ErrorPromocionDuplicada,
+    ErrorPromocionInvalida,
+    ErrorPromocionNoEncontrada,
+    ErrorPromocionNoVigente,
     ErrorStockInsuficienteVenta,
     ErrorVentaEnCursoNoEncontrada,
     ErrorVentaNoEncontrada,
     ErrorVentaYaAnulada,
 )
 from logica.ventas.modelos import (
+    CUOTAS_PROMOCION_VALIDAS,
+    MEDIOS_PAGO_VENTA,
     MEDIOS_PAGO_VENTA_MVP,
     DatosAnulacionVenta,
     DatosCambio,
@@ -75,11 +83,13 @@ from logica.ventas.modelos import (
     DatosItemVenta,
     DatosPagoVenta,
     DatosPrendaDevuelta,
+    DatosPromocion,
     DatosVenta,
     DatosVentaEnCurso,
     ItemVentaEntrada,
     TipoComprobanteVenta,
 )
+from logica.ventas.impresion import DobleImpresion
 from logica.ventas.protocolo import Impresion
 
 logger = logging.getLogger("indumentaria.logica.ventas")
@@ -92,6 +102,135 @@ _CIEN = Decimal("100.00")
 def _ahora_buenos_aires() -> datetime:
     """Devuelve la fecha y hora actual en la zona horaria de Buenos Aires."""
     return datetime.now(tz=ZONA_HORARIA)
+
+
+def _hoy_buenos_aires() -> date:
+    """Devuelve la fecha actual en la zona horaria de Buenos Aires."""
+    return _ahora_buenos_aires().date()
+
+
+def _normalizar_nombre_promocion(nombre: str) -> str:
+    """Valida que el nombre de la promocion sea una cadena no vacia de hasta 120 caracteres (CU 6.11)."""
+    if not isinstance(nombre, str):
+        raise ErrorPromocionInvalida(
+            "El campo 'nombre' de la promocion debe ser una cadena de texto."
+        )
+    limpio = " ".join(nombre.strip().split())
+    if not limpio:
+        raise ErrorPromocionInvalida(
+            "El campo 'nombre' de la promocion es obligatorio y no puede estar vacio."
+        )
+    if len(limpio) > 120:
+        raise ErrorPromocionInvalida(
+            "El campo 'nombre' de la promocion no puede superar los 120 caracteres."
+        )
+    return limpio
+
+
+def _validar_medio_pago_promocion(medio_pago: MedioPago | str) -> MedioPago:
+    """Valida que el medio de pago de la promocion sea credito en cuotas (CU 6.11)."""
+    try:
+        medio = MedioPago.desde_valor(medio_pago)
+    except ErrorDatosCajaInvalidos as exc:
+        raise ErrorPromocionInvalida(str(exc)) from exc
+
+    if medio != MedioPago.CREDITO_CUOTAS:
+        raise ErrorPromocionInvalida(
+            f"Las promociones en cuotas solo se admiten para el medio de pago '{MedioPago.CREDITO_CUOTAS.value}'."
+        )
+    return medio
+
+
+def _validar_cuotas_promocion(cuotas: int) -> int:
+    """Valida que la cantidad de cuotas sea 2, 3, 4 o 6 (CU 6.11 paso 3 y Extension 3a)."""
+    if isinstance(cuotas, bool) or not isinstance(cuotas, int):
+        raise ErrorPromocionInvalida(
+            "El campo 'cuotas' debe ser un numero entero (2, 3, 4 o 6)."
+        )
+    if cuotas not in CUOTAS_PROMOCION_VALIDAS:
+        raise ErrorPromocionInvalida(
+            f"Cantidad de cuotas invalida ({cuotas}). Valores permitidos: 2, 3, 4 o 6."
+        )
+    return cuotas
+
+
+def _validar_porcentaje_recargo_promocion(valor: Decimal) -> Decimal:
+    """Valida que el porcentaje de recargo sea un Decimal >= 0.00 y <= 9999.99 (CU 6.11)."""
+    if isinstance(valor, float) or not isinstance(valor, Decimal):
+        raise ErrorPromocionInvalida(
+            "El campo 'porcentaje_recargo' debe expresarse como Decimal (no se admite float)."
+        )
+    if valor.is_nan() or valor.is_infinite():
+        raise ErrorPromocionInvalida(
+            "El campo 'porcentaje_recargo' no contiene un valor Decimal valido."
+        )
+    try:
+        cuantizado = valor.quantize(_CUANTIZACION_MONEDA, rounding=ROUND_HALF_UP)
+    except InvalidOperation as exc:
+        raise ErrorPromocionInvalida(
+            "El campo 'porcentaje_recargo' excede la precision permitida."
+        ) from exc
+
+    if cuantizado < _CERO:
+        raise ErrorPromocionInvalida(
+            "El porcentaje de recargo de la promocion no puede ser negativo."
+        )
+    if cuantizado > Decimal("9999.99"):
+        raise ErrorPromocionInvalida(
+            "El porcentaje de recargo de la promocion excede el maximo permitido."
+        )
+    return cuantizado
+
+
+def _validar_fecha_limite_promocion(
+    fecha_limite: date | None,
+    *,
+    hoy: date | None = None,
+) -> date | None:
+    """Valida que fecha_limite sea None o una fecha que no haya pasado (CU 6.11 Extension 3a)."""
+    if fecha_limite is None:
+        return None
+    if isinstance(fecha_limite, datetime) or not isinstance(fecha_limite, date):
+        raise ErrorPromocionInvalida(
+            "El campo 'fecha_limite' debe ser una instancia de datetime.date o None."
+        )
+    fecha_hoy = hoy if hoy is not None else _hoy_buenos_aires()
+    if fecha_limite < fecha_hoy:
+        raise ErrorPromocionInvalida(
+            f"La fecha limite ({fecha_limite.isoformat()}) ya paso respecto de la fecha actual ({fecha_hoy.isoformat()})."
+        )
+    return fecha_limite
+
+
+def _es_promocion_vigente(entidad: Promocion, *, hoy: date | None = None) -> bool:
+    """Determina si una promocion esta activa y su fecha limite opcional no ha vencido (CU 6.11)."""
+    if not entidad.activa:
+        return False
+    if entidad.fecha_limite is None:
+        return True
+    fecha_hoy = hoy if hoy is not None else _hoy_buenos_aires()
+    return entidad.fecha_limite >= fecha_hoy
+
+
+def _a_datos_promocion(
+    entidad: Promocion,
+    *,
+    hoy: date | None = None,
+) -> DatosPromocion:
+    """Convierte una entidad ORM Promocion en su DTO inmutable DatosPromocion."""
+    fecha_hoy = hoy if hoy is not None else _hoy_buenos_aires()
+    return DatosPromocion(
+        id=entidad.id,
+        nombre=entidad.nombre,
+        medio_pago=MedioPago.desde_valor(entidad.medio_pago),
+        cuotas=entidad.cuotas,
+        porcentaje_recargo=entidad.porcentaje_recargo.quantize(_CUANTIZACION_MONEDA),
+        fecha_limite=entidad.fecha_limite,
+        activa=bool(entidad.activa),
+        vigente=_es_promocion_vigente(entidad, hoy=fecha_hoy),
+        creado_en=entidad.creado_en,
+    )
+
 
 
 def _normalizar_codigo(codigo: str) -> str:
@@ -288,21 +427,6 @@ class _CambioEnCursoInterno:
     tipo_comprobante: TipoComprobanteVenta = TipoComprobanteVenta.TICKET_NO_FISCAL
     doc_tipo_comprador: int = DOC_TIPO_CONSUMIDOR_FINAL
     doc_nro_comprador: int = 0
-
-
-class DobleImpresion:
-    """Doble de prueba para la interfaz requerida ``Impresion``."""
-
-    def __init__(self) -> None:
-        self.comprobantes_impresos: list[tuple[DatosComprobanteVenta, DatosVenta]] = []
-
-    def imprimir_comprobante(
-        self,
-        comprobante: DatosComprobanteVenta,
-        venta: DatosVenta,
-    ) -> None:
-        """Registra en memoria el comprobante emitido para su verificacion en pruebas."""
-        self.comprobantes_impresos.append((comprobante, venta))
 
 
 class DobleEmisionComprobantes:
@@ -626,19 +750,26 @@ class ServicioVentas:
         importe: Decimal,
         *,
         actor_id: UUID,
+        promocion_id: UUID | None = None,
     ) -> DatosVentaEnCurso:
-        """Registra un medio de pago y su importe en la venta en curso (CU 6.1 paso 5, 5a y 6.14)."""
+        """Registra un medio de pago y su importe en la venta en curso (CU 6.1 paso 5, 5a, 5b y 6.14)."""
         self._gestion_usuarios.exigir_permiso(actor_id, Permiso.REALIZAR_VENTA)
         venta_interna = self._obtener_venta_interna(venta_id)
 
-        pago_valido = self._crear_pago_validado(medio_pago, importe)
+        pago_valido = self._crear_pago_validado(
+            medio_pago, importe, promocion_id=promocion_id
+        )
         venta_interna.pagos.append(pago_valido)
         return self._construir_datos_venta_en_curso(venta_interna)
 
     def reemplazar_pagos_en_venta(
         self,
         venta_id: UUID,
-        pagos: Sequence[DatosPagoVenta | tuple[MedioPago | str, Decimal]],
+        pagos: Sequence[
+            DatosPagoVenta
+            | tuple[MedioPago | str, Decimal]
+            | tuple[MedioPago | str, Decimal, UUID | None]
+        ],
         *,
         actor_id: UUID,
     ) -> DatosVentaEnCurso:
@@ -655,7 +786,12 @@ class ServicioVentas:
         venta_id: UUID,
         *,
         actor_id: UUID,
-        pagos: Sequence[DatosPagoVenta | tuple[MedioPago | str, Decimal]] | None = None,
+        pagos: Sequence[
+            DatosPagoVenta
+            | tuple[MedioPago | str, Decimal]
+            | tuple[MedioPago | str, Decimal, UUID | None]
+        ]
+        | None = None,
         tipo_comprobante: TipoComprobanteVenta | str | None = None,
         doc_tipo: int | None = None,
         doc_nro: int | None = None,
@@ -690,6 +826,8 @@ class ServicioVentas:
                     total_pagado=_CERO,
                 )
             venta_interna.pagos = list(self._normalizar_secuencia_pagos(pagos))
+        else:
+            self._revalidar_promociones_pagos(venta_interna.pagos)
 
         estado_calculado = self._construir_datos_venta_en_curso(venta_interna)
 
@@ -778,8 +916,6 @@ class ServicioVentas:
                 actor_id=actor_id,
                 comprobante_arca=comprobante_arca,
             )
-            # Paso 9: emitir el comprobante mediante la interfaz Impresion
-            self._impresion.imprimir_comprobante(datos_venta.comprobante, datos_venta)
         except Exception:
             self._revertir_descuento_stock_en_emergencia(pares_descuento)
             raise
@@ -787,6 +923,9 @@ class ServicioVentas:
         # Finalizar la venta en curso y liberar el bloqueo de cierre en Caja
         self._ventas_en_curso.pop(venta_id, None)
         self._gestion_caja.registrar_fin_operacion()
+
+        # Paso 9: emitir el comprobante mediante la interfaz Impresion sin revertir la venta si falla la impresora
+        self._imprimir_comprobante_seguro(datos_venta.comprobante, datos_venta)
 
         logger.info(
             "Venta confirmada (venta_id=%s, jornada_id=%s, total=%s, comprobante=%s #%d, cae=%s) por actor_id=%s.",
@@ -840,7 +979,11 @@ class ServicioVentas:
     def realizar_venta(
         self,
         items: Sequence[ItemVentaEntrada | tuple[str, int]],
-        pagos: Sequence[DatosPagoVenta | tuple[MedioPago | str, Decimal]],
+        pagos: Sequence[
+            DatosPagoVenta
+            | tuple[MedioPago | str, Decimal]
+            | tuple[MedioPago | str, Decimal, UUID | None]
+        ],
         *,
         actor_id: UUID,
         tipo_comprobante: TipoComprobanteVenta | str = TipoComprobanteVenta.TICKET_NO_FISCAL,
@@ -1039,27 +1182,171 @@ class ServicioVentas:
         """Verifica que el tipo de comprobante sea valido (ticket_no_fiscal o factura_b)."""
         return TipoComprobanteVenta.desde_valor(tipo_comprobante)
 
-    @staticmethod
+    def _obtener_promocion_vigente_para_pago(
+        self,
+        promocion_id: UUID,
+    ) -> DatosPromocion:
+        """Verifica que la promocion exista y se encuentre vigente al momento del pago (CU 6.1 paso 5b y 6.14)."""
+        if not isinstance(promocion_id, UUID):
+            raise ErrorPagoInvalidoVenta(
+                "El identificador de la promocion ('promocion_id') debe ser un UUID valido."
+            )
+        with self._persistencia.sesion_lectura() as sesion:
+            entidad = sesion.get(Promocion, promocion_id)
+            if entidad is None:
+                raise ErrorPromocionNoEncontrada(
+                    f"No existe una promocion registrada con id '{promocion_id}'."
+                )
+            hoy = _hoy_buenos_aires()
+            datos = _a_datos_promocion(entidad, hoy=hoy)
+
+        if not datos.activa:
+            raise ErrorPromocionNoVigente(
+                f"La promocion '{datos.nombre}' ({datos.cuotas} cuotas) fue desactivada y no se encuentra vigente."
+            )
+        if datos.fecha_limite is not None and datos.fecha_limite < hoy:
+            raise ErrorPromocionNoVigente(
+                f"La promocion '{datos.nombre}' ({datos.cuotas} cuotas) vencio el {datos.fecha_limite.isoformat()} y no se encuentra vigente."
+            )
+        return datos
+
+    def _revalidar_promociones_pagos(
+        self,
+        pagos: Sequence[DatosPagoVenta],
+    ) -> None:
+        """Reverifica que todas las promociones asociadas a los pagos sigan vigentes al confirmar."""
+        for pago in pagos:
+            if pago.medio_pago == MedioPago.CREDITO_CUOTAS or pago.promocion_id is not None:
+                if pago.promocion_id is None:
+                    raise ErrorPagoInvalidoVenta(
+                        "El pago con credito en cuotas requiere una promocion vigente."
+                    )
+                self._obtener_promocion_vigente_para_pago(pago.promocion_id)
+
     def _crear_pago_validado(
+        self,
         medio_pago: MedioPago | str,
         importe: Decimal,
+        *,
+        promocion_id: UUID | None = None,
     ) -> DatosPagoVenta:
-        """Valida y construye un DatosPagoVenta para la subfuncion 6.14 Registrar pago."""
-        medio = _normalizar_medio_pago_venta(medio_pago)
-        importe_valido = _normalizar_importe_pago(importe)
+        """Valida y construye un DatosPagoVenta para la subfuncion 6.14 Registrar pago (incluyendo cuotas con promocion)."""
+        if isinstance(medio_pago, str) and medio_pago.strip().lower() == "saldo_a_favor":
+            raise ErrorPagoInvalidoVenta(
+                "El medio de pago 'saldo_a_favor' solo esta disponible en un cambio de mercaderia."
+            )
+        try:
+            medio = MedioPago.desde_valor(medio_pago)
+        except ErrorDatosCajaInvalidos as exc:
+            raise ErrorPagoInvalidoVenta(str(exc)) from exc
+
+        monto_base = _normalizar_importe_pago(importe)
+
+        if medio == MedioPago.CREDITO_CUOTAS:
+            if promocion_id is None:
+                raise ErrorPagoInvalidoVenta(
+                    "El pago con credito en cuotas requiere seleccionar una promocion vigente."
+                )
+            promo = self._obtener_promocion_vigente_para_pago(promocion_id)
+            recargo = (monto_base * promo.porcentaje_recargo / _CIEN).quantize(
+                _CUANTIZACION_MONEDA, rounding=ROUND_HALF_UP
+            )
+            importe_total = (monto_base + recargo).quantize(_CUANTIZACION_MONEDA)
+            return DatosPagoVenta(
+                medio_pago=medio,
+                importe=importe_total,
+                cuotas=promo.cuotas,
+                recargo=recargo,
+                promocion_id=promo.id,
+            )
+
+        if promocion_id is not None:
+            raise ErrorPagoInvalidoVenta(
+                f"No se puede asociar una promocion en cuotas al medio de pago '{medio.value}'."
+            )
+
+        if medio not in MEDIOS_PAGO_VENTA_MVP:
+            raise ErrorPagoInvalidoVenta(
+                f"El medio de pago '{medio.value}' no esta habilitado para esta venta."
+            )
+
         return DatosPagoVenta(
             medio_pago=medio,
-            importe=importe_valido,
+            importe=monto_base,
             cuotas=1,
             recargo=_CERO,
+            promocion_id=None,
         )
 
-    @classmethod
+    def _validar_datos_pago_existente(
+        self,
+        elemento: DatosPagoVenta,
+    ) -> DatosPagoVenta:
+        """Valida una instancia de DatosPagoVenta suministrada en una secuencia de pagos."""
+        if elemento.medio_pago == MedioPago.CREDITO_CUOTAS:
+            if elemento.promocion_id is None:
+                raise ErrorPagoInvalidoVenta(
+                    "Las ventas en cuotas con recargo requieren indicar una promocion vigente."
+                )
+            promo = self._obtener_promocion_vigente_para_pago(elemento.promocion_id)
+            importe_elem = _normalizar_importe_pago(elemento.importe)
+            recargo_elem = _normalizar_decimal_no_negativo(
+                elemento.recargo, "recargo"
+            )
+            if recargo_elem == _CERO and promo.porcentaje_recargo > _CERO:
+                # El llamador paso el monto base en importe sin precalcular recargo
+                return self._crear_pago_validado(
+                    elemento.medio_pago,
+                    importe_elem,
+                    promocion_id=elemento.promocion_id,
+                )
+            monto_base = (importe_elem - recargo_elem).quantize(
+                _CUANTIZACION_MONEDA
+            )
+            if monto_base <= _CERO:
+                raise ErrorPagoInvalidoVenta(
+                    "El monto base cubierto por el pago en cuotas debe ser mayor a cero."
+                )
+            recargo_esperado = (
+                monto_base * promo.porcentaje_recargo / _CIEN
+            ).quantize(_CUANTIZACION_MONEDA, rounding=ROUND_HALF_UP)
+            if recargo_elem != recargo_esperado:
+                raise ErrorPagoInvalidoVenta(
+                    f"El recargo del pago ({recargo_elem}) no coincide con el porcentaje de la promocion ({promo.porcentaje_recargo}% -> {recargo_esperado})."
+                )
+            if elemento.cuotas not in (1, promo.cuotas):
+                raise ErrorPagoInvalidoVenta(
+                    f"La cantidad de cuotas del pago ({elemento.cuotas}) no coincide con la promocion seleccionada ({promo.cuotas} cuotas)."
+                )
+            return DatosPagoVenta(
+                medio_pago=MedioPago.CREDITO_CUOTAS,
+                importe=(monto_base + recargo_esperado).quantize(
+                    _CUANTIZACION_MONEDA
+                ),
+                cuotas=promo.cuotas,
+                recargo=recargo_esperado,
+                promocion_id=promo.id,
+            )
+
+        if (
+            elemento.promocion_id is not None
+            or elemento.cuotas != 1
+            or elemento.recargo != _CERO
+        ):
+            raise ErrorPagoInvalidoVenta(
+                "Las ventas en cuotas con recargo requieren el medio de pago 'credito_cuotas' y una promocion vigente."
+            )
+        return self._crear_pago_validado(elemento.medio_pago, elemento.importe)
+
     def _normalizar_secuencia_pagos(
-        cls,
-        pagos: Sequence[DatosPagoVenta | tuple[MedioPago | str, Decimal]],
+        self,
+        pagos: Sequence[
+            DatosPagoVenta
+            | tuple[MedioPago | str, Decimal]
+            | tuple[MedioPago | str, Decimal, UUID | None]
+        ],
     ) -> list[DatosPagoVenta]:
-        """Valida una secuencia de pagos en formato DatosPagoVenta o tupla (medio, importe)."""
+        """Valida una secuencia de pagos en formato DatosPagoVenta o tupla (medio, importe[, promocion_id])."""
         if not isinstance(pagos, Sequence) or isinstance(pagos, (str, bytes)):
             raise ErrorPagoInvalidoVenta(
                 "Los pagos deben suministrarse como una secuencia de pagos."
@@ -1068,19 +1355,20 @@ class ServicioVentas:
         resultado: list[DatosPagoVenta] = []
         for elemento in pagos:
             if isinstance(elemento, DatosPagoVenta):
-                if elemento.cuotas != 1 or elemento.recargo != _CERO:
-                    raise ErrorPagoInvalidoVenta(
-                        "Las ventas en cuotas con recargo requieren promociones habilitadas (fuera del MVP)."
-                    )
-                resultado.append(
-                    cls._crear_pago_validado(elemento.medio_pago, elemento.importe)
-                )
+                resultado.append(self._validar_datos_pago_existente(elemento))
             elif isinstance(elemento, tuple) and len(elemento) == 2:
                 medio_raw, importe_raw = elemento
-                resultado.append(cls._crear_pago_validado(medio_raw, importe_raw))
+                resultado.append(self._crear_pago_validado(medio_raw, importe_raw))
+            elif isinstance(elemento, tuple) and len(elemento) == 3:
+                medio_raw, importe_raw, promocion_id_raw = elemento
+                resultado.append(
+                    self._crear_pago_validado(
+                        medio_raw, importe_raw, promocion_id=promocion_id_raw
+                    )
+                )
             else:
                 raise ErrorPagoInvalidoVenta(
-                    "Cada pago debe ser una instancia de DatosPagoVenta o una tupla (medio_pago, importe)."
+                    "Cada pago debe ser una instancia de DatosPagoVenta o una tupla (medio_pago, importe[, promocion_id])."
                 )
         return resultado
 
@@ -1316,7 +1604,7 @@ class ServicioVentas:
                     venta_id=entidad_venta.id,
                     medio_pago=pago.medio_pago.value,
                     cuotas=pago.cuotas,
-                    promocion_id=None,
+                    promocion_id=pago.promocion_id,
                     recargo=pago.recargo,
                     importe=pago.importe,
                 )
@@ -1329,6 +1617,7 @@ class ServicioVentas:
                         importe=pago.importe,
                         cuotas=pago.cuotas,
                         recargo=pago.recargo,
+                        promocion_id=entidad_pago.promocion_id,
                     )
                 )
 
@@ -1771,12 +2060,17 @@ class ServicioVentas:
         importe: Decimal,
         *,
         actor_id: UUID,
+        promocion_id: UUID | None = None,
     ) -> DatosCambioEnCurso:
         """Registra un medio de pago para cubrir la diferencia en un cambio (CU 6.2 paso 9 y Subfuncion 6.14)."""
         self._gestion_usuarios.exigir_permiso(actor_id, Permiso.REALIZAR_CAMBIO)
         cambio_interno = self._obtener_cambio_interno(cambio_id)
 
         if isinstance(medio_pago, str) and medio_pago.strip().lower() == "saldo_a_favor":
+            if promocion_id is not None:
+                raise ErrorPagoInvalidoVenta(
+                    "No se puede asociar una promocion al medio de pago 'saldo_a_favor'."
+                )
             importe_valido = _normalizar_importe_pago(importe)
             saldo_actual = (
                 cambio_interno.prenda_devuelta.saldo_a_favor
@@ -1789,14 +2083,20 @@ class ServicioVentas:
                 )
             return self._construir_datos_cambio_en_curso(cambio_interno)
 
-        pago_valido = self._crear_pago_validado(medio_pago, importe)
+        pago_valido = self._crear_pago_validado(
+            medio_pago, importe, promocion_id=promocion_id
+        )
         cambio_interno.pagos.append(pago_valido)
         return self._construir_datos_cambio_en_curso(cambio_interno)
 
     def reemplazar_pagos_en_cambio(
         self,
         cambio_id: UUID,
-        pagos: Sequence[DatosPagoVenta | tuple[MedioPago | str, Decimal]],
+        pagos: Sequence[
+            DatosPagoVenta
+            | tuple[MedioPago | str, Decimal]
+            | tuple[MedioPago | str, Decimal, UUID | None]
+        ],
         *,
         actor_id: UUID,
     ) -> DatosCambioEnCurso:
@@ -1820,7 +2120,12 @@ class ServicioVentas:
         cambio_id: UUID,
         *,
         actor_id: UUID,
-        pagos: Sequence[DatosPagoVenta | tuple[MedioPago | str, Decimal]] | None = None,
+        pagos: Sequence[
+            DatosPagoVenta
+            | tuple[MedioPago | str, Decimal]
+            | tuple[MedioPago | str, Decimal, UUID | None]
+        ]
+        | None = None,
         tipo_comprobante: TipoComprobanteVenta | str | None = None,
         doc_tipo: int | None = None,
         doc_nro: int | None = None,
@@ -1859,6 +2164,8 @@ class ServicioVentas:
                     saldo_a_favor=cambio_interno.prenda_devuelta.saldo_a_favor,
                 )
             )
+        else:
+            self._revalidar_promociones_pagos(cambio_interno.pagos)
 
         estado = self._construir_datos_cambio_en_curso(cambio_interno)
 
@@ -1994,10 +2301,6 @@ class ServicioVentas:
                 actor_id=actor_id,
                 comprobante_nueva_venta_arca=comprobante_nueva_venta_arca,
             )
-            # Paso 13: emitir el comprobante mediante la interfaz Impresion
-            self._impresion.imprimir_comprobante(
-                datos_cambio.venta_nueva.comprobante, datos_cambio.venta_nueva
-            )
         except Exception:
             self._revertir_descuento_stock_en_emergencia(pares_descuento)
             self._revertir_reposicion_stock_en_emergencia(par_devolucion)
@@ -2005,6 +2308,11 @@ class ServicioVentas:
 
         self._cambios_en_curso.pop(cambio_id, None)
         self._gestion_caja.registrar_fin_operacion()
+
+        # Paso 13: emitir el comprobante mediante la interfaz Impresion sin revertir el cambio si falla la impresora
+        self._imprimir_comprobante_seguro(
+            datos_cambio.venta_nueva.comprobante, datos_cambio.venta_nueva
+        )
 
         logger.info(
             "Cambio confirmado (cambio_id=%s, venta_nueva_id=%s, prenda_devuelta=%s, saldo_a_favor=%s, diferencia=%s, nc_cae=%s, comprobante_nuevo=%s #%d) por actor_id=%s.",
@@ -2058,7 +2366,11 @@ class ServicioVentas:
         *,
         codigo_prenda_devuelta: str,
         items_nuevos: Sequence[ItemVentaEntrada | tuple[str, int]],
-        pagos: Sequence[DatosPagoVenta | tuple[MedioPago | str, Decimal]] = (),
+        pagos: Sequence[
+            DatosPagoVenta
+            | tuple[MedioPago | str, Decimal]
+            | tuple[MedioPago | str, Decimal, UUID | None]
+        ] = (),
         actor_id: UUID,
         venta_origen_id: UUID | None = None,
         es_anterior_al_sistema: bool = False,
@@ -2280,6 +2592,11 @@ class ServicioVentas:
                 self._revertir_reposicion_stock_en_emergencia(items_a_reponer)
             raise
 
+        if nota_credito_dto is not None:
+            self._imprimir_comprobante_seguro(
+                nota_credito_dto, venta_anulada_dto
+            )
+
         logger.info(
             "Venta anulada (venta_id=%s, jornada_origen=%s, jornada_anulacion=%s, total=%s, nc_cae=%s) por actor_id=%s.",
             venta_anulada_dto.id,
@@ -2295,6 +2612,80 @@ class ServicioVentas:
             nota_credito=nota_credito_dto,
             items_stock_repuesto=tuple(items_a_reponer),
         )
+
+    def reimprimir_comprobante(
+        self,
+        venta_id: UUID,
+        *,
+        actor_id: UUID,
+        tipo_comprobante: TipoComprobanteVenta | str | None = None,
+    ) -> DatosComprobanteVenta:
+        """Reimprime el comprobante de una venta registrada (o su Nota de Credito B asociada)."""
+        self._gestion_usuarios.exigir_permiso(actor_id, Permiso.REALIZAR_VENTA)
+        datos_venta = self.obtener_venta(venta_id, actor_id=actor_id)
+
+        comprobante_objetivo = datos_venta.comprobante
+        if tipo_comprobante is not None:
+            tipo_limpio = (
+                tipo_comprobante.value
+                if isinstance(tipo_comprobante, TipoComprobanteVenta)
+                else str(tipo_comprobante).strip().lower()
+            )
+            if tipo_limpio == TipoComprobanteFiscal.NOTA_CREDITO_B.value:
+                if datos_venta.nota_credito is None:
+                    raise ErrorDatosVentaInvalidos(
+                        f"La venta '{venta_id}' no posee una Nota de Credito B asociada para reimprimir."
+                    )
+                comprobante_objetivo = datos_venta.nota_credito
+            else:
+                tipo_valido = self._validar_tipo_comprobante_habilitado(
+                    tipo_comprobante
+                )
+                if datos_venta.comprobante.tipo_comprobante != tipo_valido:
+                    raise ErrorDatosVentaInvalidos(
+                        f"El comprobante principal de la venta '{venta_id}' es "
+                        f"'{datos_venta.comprobante.tipo_comprobante}', no '{tipo_valido.value}'."
+                    )
+                comprobante_objetivo = datos_venta.comprobante
+
+        try:
+            self._impresion.imprimir_comprobante(
+                comprobante_objetivo, datos_venta
+            )
+        except ErrorImpresionComprobante:
+            raise
+        except Exception as exc:
+            raise ErrorImpresionComprobante(
+                f"Fallo al reimprimir el comprobante #{comprobante_objetivo.numero_comprobante}: {exc}"
+            ) from exc
+
+        logger.info(
+            "Comprobante reimpreso (venta_id=%s, tipo=%s, nro=%d) por actor_id=%s.",
+            venta_id,
+            comprobante_objetivo.tipo_comprobante,
+            comprobante_objetivo.numero_comprobante,
+            actor_id,
+        )
+        return comprobante_objetivo
+
+    def _imprimir_comprobante_seguro(
+        self,
+        comprobante: DatosComprobanteVenta,
+        venta: DatosVenta,
+    ) -> None:
+        """Invoca la interfaz Impresion registrando en log cualquier error fisico sin revertir la operacion ya confirmada."""
+        try:
+            self._impresion.imprimir_comprobante(comprobante, venta)
+        except Exception as exc:
+            logger.error(
+                "Error de impresora al emitir comprobante (venta_id=%s, tipo=%s, nro=%d, cae=%s). "
+                "La operacion ya fue confirmada y puede reimprimirse: %s",
+                venta.id,
+                comprobante.tipo_comprobante,
+                comprobante.numero_comprobante,
+                comprobante.cae,
+                exc,
+            )
 
     # =========================================================================
     # Helpers internos para cambios y anulaciones
@@ -2463,10 +2854,13 @@ class ServicioVentas:
             if item_disponible is None:
                 raise ErrorPrendaYaDevuelta(codigo_prenda_devuelta)
 
-    @classmethod
     def _normalizar_secuencia_pagos_cambio(
-        cls,
-        pagos: Sequence[DatosPagoVenta | tuple[MedioPago | str, Decimal]],
+        self,
+        pagos: Sequence[
+            DatosPagoVenta
+            | tuple[MedioPago | str, Decimal]
+            | tuple[MedioPago | str, Decimal, UUID | None]
+        ],
         *,
         saldo_a_favor: Decimal,
     ) -> list[DatosPagoVenta]:
@@ -2479,29 +2873,33 @@ class ServicioVentas:
         resultado: list[DatosPagoVenta] = []
         for elemento in pagos:
             if isinstance(elemento, DatosPagoVenta):
-                if elemento.cuotas != 1 or elemento.recargo != _CERO:
-                    raise ErrorPagoInvalidoVenta(
-                        "Las ventas en cuotas con recargo requieren promociones habilitadas (fuera del MVP)."
-                    )
-                resultado.append(
-                    cls._crear_pago_validado(elemento.medio_pago, elemento.importe)
-                )
-            elif isinstance(elemento, tuple) and len(elemento) == 2:
-                medio_raw, importe_raw = elemento
+                resultado.append(self._validar_datos_pago_existente(elemento))
+            elif isinstance(elemento, tuple) and len(elemento) in (2, 3):
+                medio_raw = elemento[0]
+                importe_raw = elemento[1]
+                promocion_id_raw = elemento[2] if len(elemento) == 3 else None
                 if (
                     isinstance(medio_raw, str)
                     and medio_raw.strip().lower() == "saldo_a_favor"
                 ):
+                    if promocion_id_raw is not None:
+                        raise ErrorPagoInvalidoVenta(
+                            "No se puede asociar una promocion al medio de pago 'saldo_a_favor'."
+                        )
                     importe_valido = _normalizar_importe_pago(importe_raw)
                     if importe_valido != saldo_a_favor:
                         raise ErrorPagoInvalidoVenta(
                             f"El importe de 'saldo_a_favor' ({importe_valido}) debe coincidir con el saldo a favor de la prenda devuelta ({saldo_a_favor})."
                         )
                     continue
-                resultado.append(cls._crear_pago_validado(medio_raw, importe_raw))
+                resultado.append(
+                    self._crear_pago_validado(
+                        medio_raw, importe_raw, promocion_id=promocion_id_raw
+                    )
+                )
             else:
                 raise ErrorPagoInvalidoVenta(
-                    "Cada pago debe ser una instancia de DatosPagoVenta o una tupla (medio_pago, importe)."
+                    "Cada pago debe ser una instancia de DatosPagoVenta o una tupla (medio_pago, importe[, promocion_id])."
                 )
         return resultado
 
@@ -2775,7 +3173,7 @@ class ServicioVentas:
                     venta_id=entidad_venta.id,
                     medio_pago=pago.medio_pago.value,
                     cuotas=pago.cuotas,
-                    promocion_id=None,
+                    promocion_id=pago.promocion_id,
                     recargo=pago.recargo,
                     importe=pago.importe,
                 )
@@ -2788,6 +3186,7 @@ class ServicioVentas:
                         importe=pago.importe,
                         cuotas=pago.cuotas,
                         recargo=pago.recargo,
+                        promocion_id=entidad_pago.promocion_id,
                     )
                 )
 
@@ -2922,6 +3321,7 @@ class ServicioVentas:
                 importe=p.importe.quantize(_CUANTIZACION_MONEDA),
                 cuotas=p.cuotas,
                 recargo=p.recargo.quantize(_CUANTIZACION_MONEDA),
+                promocion_id=p.promocion_id,
             )
             for p in entidad_venta.pagos
         ]
@@ -3014,3 +3414,326 @@ class ServicioVentas:
             jornada_anulacion_id=entidad_venta.jornada_anulacion_id,
             nota_credito=nc_dto,
         )
+
+    # =========================================================================
+    # CU 6.11 — Gestionar promociones
+    # =========================================================================
+
+    def listar_promociones(
+        self,
+        *,
+        actor_id: UUID,
+        solo_vigentes: bool = False,
+    ) -> list[DatosPromocion]:
+        """Lista las promociones registradas o solo las vigentes para ventas en cuotas (CU 6.11 paso 1 y CU 6.1 paso 5b)."""
+        if solo_vigentes:
+            self._gestion_usuarios.exigir_permiso(actor_id, Permiso.REALIZAR_VENTA)
+        else:
+            self._gestion_usuarios.exigir_permiso(
+                actor_id, Permiso.GESTIONAR_PROMOCIONES
+            )
+
+        hoy = _hoy_buenos_aires()
+        with self._persistencia.sesion_lectura() as sesion:
+            consulta = select(Promocion).order_by(
+                Promocion.cuotas.asc(),
+                Promocion.nombre.asc(),
+                Promocion.creado_en.desc(),
+            )
+            entidades = sesion.scalars(consulta).all()
+            promociones = [_a_datos_promocion(e, hoy=hoy) for e in entidades]
+
+        if solo_vigentes:
+            return [p for p in promociones if p.vigente]
+        return promociones
+
+    def obtener_promocion(
+        self,
+        promocion_id: UUID,
+        *,
+        actor_id: UUID,
+    ) -> DatosPromocion:
+        """Obtiene una promocion por su identificador."""
+        self._gestion_usuarios.exigir_permiso(actor_id, Permiso.REALIZAR_VENTA)
+        if not isinstance(promocion_id, UUID):
+            raise ErrorPromocionInvalida(
+                "El campo 'promocion_id' debe ser un UUID valido."
+            )
+
+        with self._persistencia.sesion_lectura() as sesion:
+            entidad = sesion.get(Promocion, promocion_id)
+            if entidad is None:
+                raise ErrorPromocionNoEncontrada(
+                    f"No existe una promocion registrada con id '{promocion_id}'."
+                )
+            return _a_datos_promocion(entidad)
+
+    def crear_promocion(
+        self,
+        *,
+        nombre: str,
+        cuotas: int,
+        porcentaje_recargo: Decimal,
+        actor_id: UUID,
+        medio_pago: MedioPago | str = MedioPago.CREDITO_CUOTAS,
+        fecha_limite: date | None = None,
+    ) -> DatosPromocion:
+        """Crea y activa una nueva promocion en cuotas (CU 6.11 pasos 2 a 4 y Extensiones 3a y 3b)."""
+        self._gestion_usuarios.exigir_permiso(
+            actor_id, Permiso.GESTIONAR_PROMOCIONES
+        )
+        hoy = _hoy_buenos_aires()
+        nombre_limpio = _normalizar_nombre_promocion(nombre)
+        medio_valido = _validar_medio_pago_promocion(medio_pago)
+        cuotas_validas = _validar_cuotas_promocion(cuotas)
+        recargo_valido = _validar_porcentaje_recargo_promocion(porcentaje_recargo)
+        fecha_valida = _validar_fecha_limite_promocion(fecha_limite, hoy=hoy)
+
+        def _operacion_crear(sesion: Session) -> DatosPromocion:
+            self._verificar_sin_promocion_activa_duplicada(
+                sesion,
+                nombre_limpio=nombre_limpio,
+                cuotas=cuotas_validas,
+                hoy=hoy,
+            )
+            entidad = Promocion(
+                nombre=nombre_limpio,
+                medio_pago=medio_valido.value,
+                cuotas=cuotas_validas,
+                porcentaje_recargo=recargo_valido,
+                fecha_limite=fecha_valida,
+                activa=True,
+                creado_en=_ahora_buenos_aires(),
+            )
+            sesion.add(entidad)
+            sesion.flush()
+            return _a_datos_promocion(entidad, hoy=hoy)
+
+        datos = self._persistencia.ejecutar_escritura(_operacion_crear)
+        logger.info(
+            "Promocion creada (id=%s, nombre='%s', cuotas=%d, recargo=%s%%, fecha_limite=%s) por actor_id=%s.",
+            datos.id,
+            datos.nombre,
+            datos.cuotas,
+            datos.porcentaje_recargo,
+            datos.fecha_limite,
+            actor_id,
+        )
+        return datos
+
+    def modificar_promocion(
+        self,
+        promocion_id: UUID,
+        *,
+        actor_id: UUID,
+        nombre: str | None = None,
+        cuotas: int | None = None,
+        porcentaje_recargo: Decimal | None = None,
+        fecha_limite: date | None = None,
+        limpiar_fecha_limite: bool = False,
+    ) -> DatosPromocion:
+        """Modifica los datos de una promocion existente sin alterar ventas historicas (CU 6.11 paso 2 y Extensiones 3a y 3b)."""
+        self._gestion_usuarios.exigir_permiso(
+            actor_id, Permiso.GESTIONAR_PROMOCIONES
+        )
+        if not isinstance(promocion_id, UUID):
+            raise ErrorPromocionInvalida(
+                "El campo 'promocion_id' debe ser un UUID valido."
+            )
+        if limpiar_fecha_limite and fecha_limite is not None:
+            raise ErrorPromocionInvalida(
+                "No se puede indicar simultaneamente 'fecha_limite' y 'limpiar_fecha_limite=True'."
+            )
+
+        hoy = _hoy_buenos_aires()
+        nombre_nuevo = (
+            _normalizar_nombre_promocion(nombre) if nombre is not None else None
+        )
+        cuotas_nuevas = (
+            _validar_cuotas_promocion(cuotas) if cuotas is not None else None
+        )
+        recargo_nuevo = (
+            _validar_porcentaje_recargo_promocion(porcentaje_recargo)
+            if porcentaje_recargo is not None
+            else None
+        )
+        fecha_nueva = (
+            _validar_fecha_limite_promocion(fecha_limite, hoy=hoy)
+            if fecha_limite is not None
+            else None
+        )
+
+        def _operacion_modificar(sesion: Session) -> DatosPromocion:
+            entidad = sesion.get(Promocion, promocion_id)
+            if entidad is None:
+                raise ErrorPromocionNoEncontrada(
+                    f"No existe una promocion registrada con id '{promocion_id}'."
+                )
+
+            nombre_final = (
+                nombre_nuevo if nombre_nuevo is not None else entidad.nombre
+            )
+            cuotas_final = (
+                cuotas_nuevas if cuotas_nuevas is not None else entidad.cuotas
+            )
+            recargo_final = (
+                recargo_nuevo
+                if recargo_nuevo is not None
+                else entidad.porcentaje_recargo
+            )
+            if limpiar_fecha_limite:
+                fecha_final: date | None = None
+            elif fecha_nueva is not None:
+                fecha_final = fecha_nueva
+            else:
+                fecha_final = entidad.fecha_limite
+
+            # Si la promocion esta activa y conserva una fecha limite que ya vencio, exigir actualizarla si se modifica
+            if (
+                entidad.activa
+                and fecha_final is not None
+                and fecha_final < hoy
+            ):
+                raise ErrorPromocionInvalida(
+                    f"La fecha limite ({fecha_final.isoformat()}) ya paso respecto de la fecha actual ({hoy.isoformat()})."
+                )
+
+            if entidad.activa:
+                self._verificar_sin_promocion_activa_duplicada(
+                    sesion,
+                    nombre_limpio=nombre_final,
+                    cuotas=cuotas_final,
+                    hoy=hoy,
+                    excluir_id=entidad.id,
+                )
+
+            entidad.nombre = nombre_final
+            entidad.cuotas = cuotas_final
+            entidad.porcentaje_recargo = recargo_final
+            entidad.fecha_limite = fecha_final
+            sesion.flush()
+            return _a_datos_promocion(entidad, hoy=hoy)
+
+        datos = self._persistencia.ejecutar_escritura(_operacion_modificar)
+        logger.info(
+            "Promocion modificada (id=%s, nombre='%s', cuotas=%d, recargo=%s%%, fecha_limite=%s, activa=%s) por actor_id=%s.",
+            datos.id,
+            datos.nombre,
+            datos.cuotas,
+            datos.porcentaje_recargo,
+            datos.fecha_limite,
+            datos.activa,
+            actor_id,
+        )
+        return datos
+
+    def desactivar_promocion(
+        self,
+        promocion_id: UUID,
+        *,
+        actor_id: UUID,
+    ) -> DatosPromocion:
+        """Desactiva manualmente una promocion para que deje de ofrecerse en nuevas ventas (CU 6.11 pasos 2 y 4)."""
+        self._gestion_usuarios.exigir_permiso(
+            actor_id, Permiso.GESTIONAR_PROMOCIONES
+        )
+        if not isinstance(promocion_id, UUID):
+            raise ErrorPromocionInvalida(
+                "El campo 'promocion_id' debe ser un UUID valido."
+            )
+
+        hoy = _hoy_buenos_aires()
+
+        def _operacion_desactivar(sesion: Session) -> DatosPromocion:
+            entidad = sesion.get(Promocion, promocion_id)
+            if entidad is None:
+                raise ErrorPromocionNoEncontrada(
+                    f"No existe una promocion registrada con id '{promocion_id}'."
+                )
+            entidad.activa = False
+            sesion.flush()
+            return _a_datos_promocion(entidad, hoy=hoy)
+
+        datos = self._persistencia.ejecutar_escritura(_operacion_desactivar)
+        logger.info(
+            "Promocion desactivada (id=%s, nombre='%s', cuotas=%d) por actor_id=%s.",
+            datos.id,
+            datos.nombre,
+            datos.cuotas,
+            actor_id,
+        )
+        return datos
+
+    def reactivar_promocion(
+        self,
+        promocion_id: UUID,
+        *,
+        actor_id: UUID,
+    ) -> DatosPromocion:
+        """Reactiva una promocion desactivada verificando que no este vencida ni duplique otra vigente (CU 6.11)."""
+        self._gestion_usuarios.exigir_permiso(
+            actor_id, Permiso.GESTIONAR_PROMOCIONES
+        )
+        if not isinstance(promocion_id, UUID):
+            raise ErrorPromocionInvalida(
+                "El campo 'promocion_id' debe ser un UUID valido."
+            )
+
+        hoy = _hoy_buenos_aires()
+
+        def _operacion_reactivar(sesion: Session) -> DatosPromocion:
+            entidad = sesion.get(Promocion, promocion_id)
+            if entidad is None:
+                raise ErrorPromocionNoEncontrada(
+                    f"No existe una promocion registrada con id '{promocion_id}'."
+                )
+            if entidad.fecha_limite is not None and entidad.fecha_limite < hoy:
+                raise ErrorPromocionInvalida(
+                    f"No se puede reactivar la promocion '{entidad.nombre}' porque su fecha limite ({entidad.fecha_limite.isoformat()}) ya paso."
+                )
+            self._verificar_sin_promocion_activa_duplicada(
+                sesion,
+                nombre_limpio=entidad.nombre,
+                cuotas=entidad.cuotas,
+                hoy=hoy,
+                excluir_id=entidad.id,
+            )
+            entidad.activa = True
+            sesion.flush()
+            return _a_datos_promocion(entidad, hoy=hoy)
+
+        datos = self._persistencia.ejecutar_escritura(_operacion_reactivar)
+        logger.info(
+            "Promocion reactivada (id=%s, nombre='%s', cuotas=%d) por actor_id=%s.",
+            datos.id,
+            datos.nombre,
+            datos.cuotas,
+            actor_id,
+        )
+        return datos
+
+    @staticmethod
+    def _verificar_sin_promocion_activa_duplicada(
+        sesion: Session,
+        *,
+        nombre_limpio: str,
+        cuotas: int,
+        hoy: date,
+        excluir_id: UUID | None = None,
+    ) -> None:
+        """Rechaza si ya existe otra promocion vigente con el mismo nombre y cantidad de cuotas (CU 6.11 Extension 3b)."""
+        consulta = select(Promocion).where(
+            Promocion.activa.is_(True),
+            Promocion.cuotas == cuotas,
+            func.lower(Promocion.nombre) == nombre_limpio.lower(),
+        )
+        if excluir_id is not None:
+            consulta = consulta.where(Promocion.id != excluir_id)
+
+        candidatas = sesion.scalars(consulta).all()
+        for existente in candidatas:
+            if _es_promocion_vigente(existente, hoy=hoy):
+                raise ErrorPromocionDuplicada(
+                    f"Ya existe una promocion activa y vigente con el nombre '{existente.nombre}' para {cuotas} cuotas."
+                )
+

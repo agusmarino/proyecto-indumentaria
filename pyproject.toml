@@ -15,11 +15,14 @@ dependencies = [
     "alembic>=1.13",
     "python-dotenv>=1.0",
     "cryptography>=43.0",
+    "python-escpos>=3.1",
+    "tzdata>=2024.1",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
+    "pyinstaller>=6.0",
 ]
 
 [tool.setuptools.packages.find]

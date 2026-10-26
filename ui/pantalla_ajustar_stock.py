@@ -1,0 +1,348 @@
+"""Pantalla del caso de uso 6.9: Ajustar stock (incluye carga inicial)."""
+
+import logging
+
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from logica.catalogo import ErrorCatalogo
+from logica.stock import (
+    DatosAjusteStock,
+    ErrorStock,
+    ItemCargaInicial,
+)
+from logica.usuarios import DatosUsuario, ErrorUsuarios
+from ui.contexto import (
+    ContextoServiciosUI,
+    normalizar_codigo_lector,
+    parsear_entero,
+)
+
+logger = logging.getLogger("indumentaria.ui.ajustar_stock")
+
+
+class PantallaAjustarStock(QWidget):
+    """Pantalla para realizar ajustes manuales y carga inicial de stock (CU 6.9)."""
+
+    ajuste_registrado = Signal(object)
+    retomar_venta_tras_ajuste = Signal(str)
+
+    def __init__(
+        self,
+        contexto: ContextoServiciosUI,
+        usuario: DatosUsuario,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._contexto = contexto
+        self._usuario = usuario
+        self.stock_actual_consultado: int | None = None
+        self.ultimo_ajuste: DatosAjusteStock | None = None
+        self.items_carga_inicial: list[ItemCargaInicial] = []
+        self.ultimos_ajustes_lote: list[DatosAjusteStock] = []
+        self.invocado_desde_venta: bool = False
+        self.ultimo_error: str = ""
+        self.ultimo_mensaje: str = ""
+
+        self._construir_interfaz()
+
+    def _construir_interfaz(self) -> None:
+        diseno = QVBoxLayout(self)
+
+        titulo = QLabel("Ajustar stock y carga inicial")
+        titulo.setStyleSheet("font-size: 16px; font-weight: bold;")
+        diseno.addWidget(titulo)
+
+        # Ajuste individual (Pasos 1 a 5)
+        grupo_individual = QGroupBox(
+            "1. Ajuste individual por codigo (lector de codigo de barras o teclado)",
+            self,
+        )
+        form_ind = QFormLayout(grupo_individual)
+
+        fila_codigo = QHBoxLayout()
+        self.campo_codigo = QLineEdit(grupo_individual)
+        self.campo_codigo.setPlaceholderText(
+            "Escanear codigo de barras (Enter) o escribir codigo..."
+        )
+        self.campo_codigo.returnPressed.connect(self.buscar_stock_producto)
+        self.boton_buscar = QPushButton(
+            "Consultar stock actual", grupo_individual
+        )
+        self.boton_buscar.clicked.connect(self.buscar_stock_producto)
+        fila_codigo.addWidget(self.campo_codigo, stretch=1)
+        fila_codigo.addWidget(self.boton_buscar)
+
+        self.etiqueta_detalle_producto = QLabel(
+            "Stock actual: -", grupo_individual
+        )
+        self.etiqueta_detalle_producto.setStyleSheet("font-weight: bold;")
+
+        self.campo_cantidad_nueva = QLineEdit(grupo_individual)
+        self.campo_cantidad_nueva.setPlaceholderText(
+            "Nueva cantidad de stock (entero >= 0)"
+        )
+
+        self.campo_motivo = QLineEdit(grupo_individual)
+        self.campo_motivo.setPlaceholderText(
+            "Motivo del ajuste (ej: Recuento fisico / Carga inicial)"
+        )
+
+        self.casilla_es_carga_inicial = QCheckBox(
+            "Marcar como carga inicial de puesta en marcha", grupo_individual
+        )
+
+        fila_botones_ind = QHBoxLayout()
+        self.boton_confirmar_ajuste = QPushButton(
+            "Confirmar ajuste de stock", grupo_individual
+        )
+        self.boton_confirmar_ajuste.clicked.connect(
+            self.confirmar_ajuste_individual
+        )
+        fila_botones_ind.addWidget(self.boton_confirmar_ajuste)
+        fila_botones_ind.addStretch(1)
+
+        form_ind.addRow("Codigo de producto:", fila_codigo)
+        form_ind.addRow("Disponibilidad:", self.etiqueta_detalle_producto)
+        form_ind.addRow("Nueva cantidad:", self.campo_cantidad_nueva)
+        form_ind.addRow("Motivo:", self.campo_motivo)
+        form_ind.addRow(self.casilla_es_carga_inicial)
+        form_ind.addRow(fila_botones_ind)
+        diseno.addWidget(grupo_individual)
+
+        # Extension 3a: Carga inicial de multiples productos
+        grupo_lote = QGroupBox(
+            "2. Variante de carga inicial por lote (Extension 3a)", self
+        )
+        diseno_lote = QVBoxLayout(grupo_lote)
+
+        fila_agregar_lote = QHBoxLayout()
+        self.campo_lote_codigo = QLineEdit(grupo_lote)
+        self.campo_lote_codigo.setPlaceholderText("Codigo de producto")
+        self.campo_lote_codigo.returnPressed.connect(
+            self.agregar_item_carga_inicial
+        )
+        self.campo_lote_cantidad = QLineEdit(grupo_lote)
+        self.campo_lote_cantidad.setPlaceholderText("Cantidad inicial")
+        self.campo_lote_motivo = QLineEdit(grupo_lote)
+        self.campo_lote_motivo.setText("Carga inicial")
+        self.boton_agregar_lote = QPushButton("Agregar a la lista", grupo_lote)
+        self.boton_agregar_lote.clicked.connect(
+            self.agregar_item_carga_inicial
+        )
+
+        fila_agregar_lote.addWidget(self.campo_lote_codigo, stretch=1)
+        fila_agregar_lote.addWidget(self.campo_lote_cantidad)
+        fila_agregar_lote.addWidget(self.campo_lote_motivo, stretch=1)
+        fila_agregar_lote.addWidget(self.boton_agregar_lote)
+        diseno_lote.addLayout(fila_agregar_lote)
+
+        self.tabla_lote = QTableWidget(0, 3, grupo_lote)
+        self.tabla_lote.setHorizontalHeaderLabels(
+            ["Codigo", "Cantidad inicial", "Motivo"]
+        )
+        self.tabla_lote.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+        self.tabla_lote.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch
+        )
+        diseno_lote.addWidget(self.tabla_lote)
+
+        fila_acciones_lote = QHBoxLayout()
+        self.boton_confirmar_lote = QPushButton(
+            "Confirmar carga inicial del lote", grupo_lote
+        )
+        self.boton_confirmar_lote.clicked.connect(
+            self.confirmar_carga_inicial_lote
+        )
+        self.boton_limpiar_lote = QPushButton("Vaciar lista", grupo_lote)
+        self.boton_limpiar_lote.clicked.connect(self.limpiar_lote)
+        fila_acciones_lote.addStretch(1)
+        fila_acciones_lote.addWidget(self.boton_confirmar_lote)
+        fila_acciones_lote.addWidget(self.boton_limpiar_lote)
+        diseno_lote.addLayout(fila_acciones_lote)
+        diseno.addWidget(grupo_lote, stretch=1)
+
+        self.etiqueta_estado = QLabel("", self)
+        self.etiqueta_estado.setWordWrap(True)
+        diseno.addWidget(self.etiqueta_estado)
+
+    def actualizar_usuario(self, usuario: DatosUsuario) -> None:
+        """Actualiza el usuario activo en la pantalla."""
+        self._usuario = usuario
+
+    def preparar_ajuste_desde_venta(self, codigo_producto: str) -> None:
+        """Extension *a: Prepara la pantalla cuando se invoca desde una venta bloqueada por stock 0."""
+        self.invocado_desde_venta = True
+        self.campo_codigo.setText(codigo_producto)
+        self.campo_motivo.setText("Ajuste desde venta por stock 0")
+        self.buscar_stock_producto()
+        self.campo_cantidad_nueva.setFocus()
+
+    def buscar_stock_producto(self) -> int | None:
+        """Pasos 2 y 3: Busca el producto por codigo y muestra el stock actual."""
+        codigo = normalizar_codigo_lector(self.campo_codigo.text())
+        self.campo_codigo.setText(codigo)
+        try:
+            stock_actual = self._contexto.gestion_stock.obtener_stock_actual(
+                codigo,
+                actor_id=self._usuario.id,
+            )
+        except (ErrorStock, ErrorUsuarios) as exc:
+            logger.warning("Producto no encontrado al buscar stock en UI: %s", exc)
+            self.stock_actual_consultado = None
+            self.etiqueta_detalle_producto.setText("Stock actual: -")
+            self._mostrar_error(str(exc))
+            return None
+
+        nombre_extra = ""
+        try:
+            prod = self._contexto.gestion_catalogo.obtener_producto(
+                codigo, actor_id=self._usuario.id
+            )
+            nombre_extra = f" ({prod.nombre} - Talle {prod.talle})"
+        except (ErrorCatalogo, ErrorUsuarios):
+            pass
+
+        self.stock_actual_consultado = stock_actual
+        self.etiqueta_detalle_producto.setText(
+            f"Stock actual de '{codigo}'{nombre_extra}: {stock_actual} unidad(es)"
+        )
+        self._mostrar_exito(
+            f"Producto '{codigo}' localizado. Stock actual: {stock_actual}."
+        )
+        self.campo_cantidad_nueva.setFocus()
+        return stock_actual
+
+    def confirmar_ajuste_individual(self) -> DatosAjusteStock | None:
+        """Pasos 4 y 5: Actualiza el stock y registra el ajuste."""
+        codigo = self.campo_codigo.text()
+        try:
+            cantidad_nueva = parsear_entero(
+                self.campo_cantidad_nueva.text(), "cantidad_nueva"
+            )
+        except ValueError as exc:
+            self._mostrar_error(str(exc))
+            return None
+
+        motivo = self.campo_motivo.text()
+        es_inicial = self.casilla_es_carga_inicial.isChecked()
+
+        try:
+            ajuste = self._contexto.gestion_stock.ajustar_stock(
+                codigo_producto=codigo,
+                cantidad_nueva=cantidad_nueva,
+                motivo=motivo,
+                actor_id=self._usuario.id,
+                es_carga_inicial=es_inicial,
+            )
+        except (ErrorStock, ErrorUsuarios) as exc:
+            logger.warning("Rechazo de ajuste de stock en UI: %s", exc)
+            self._mostrar_error(str(exc))
+            return None
+
+        self.ultimo_ajuste = ajuste
+        self.stock_actual_consultado = ajuste.cantidad_nueva
+        self.etiqueta_detalle_producto.setText(
+            f"Stock actual de '{ajuste.codigo_producto}': {ajuste.cantidad_nueva} unidad(es)"
+        )
+        self._mostrar_exito(
+            f"Ajuste registrado para '{ajuste.codigo_producto}': "
+            f"{ajuste.cantidad_anterior} -> {ajuste.cantidad_nueva} ({ajuste.motivo})."
+        )
+        self.ajuste_registrado.emit(ajuste)
+
+        if self.invocado_desde_venta:
+            self.invocado_desde_venta = False
+            self.retomar_venta_tras_ajuste.emit(ajuste.codigo_producto)
+
+        return ajuste
+
+    def agregar_item_carga_inicial(self) -> ItemCargaInicial | None:
+        """Extension 3a: Agrega un renglon a la lista de carga inicial."""
+        codigo = normalizar_codigo_lector(self.campo_lote_codigo.text())
+        self.campo_lote_codigo.setText(codigo)
+        if not codigo:
+            self._mostrar_error("Ingrese el codigo del producto.")
+            return None
+        try:
+            cantidad = parsear_entero(
+                self.campo_lote_cantidad.text(), "cantidad"
+            )
+        except ValueError as exc:
+            self._mostrar_error(str(exc))
+            return None
+
+        motivo = self.campo_lote_motivo.text().strip() or "Carga inicial"
+        item = ItemCargaInicial(
+            codigo_producto=codigo,
+            cantidad=cantidad,
+            motivo=motivo,
+        )
+        self.items_carga_inicial.append(item)
+        self._refrescar_tabla_lote()
+        self.campo_lote_codigo.clear()
+        self.campo_lote_cantidad.clear()
+        self.campo_lote_codigo.setFocus()
+        return item
+
+    def confirmar_carga_inicial_lote(self) -> list[DatosAjusteStock] | None:
+        """Extension 3a: Ejecuta la carga inicial para todos los items de la lista."""
+        try:
+            ajustes = self._contexto.gestion_stock.cargar_stock_inicial(
+                self.items_carga_inicial,
+                actor_id=self._usuario.id,
+            )
+        except (ErrorStock, ErrorUsuarios) as exc:
+            self._mostrar_error(str(exc))
+            return None
+
+        self.ultimos_ajustes_lote = ajustes
+        self.limpiar_lote()
+        self._mostrar_exito(
+            f"Carga inicial completada para {len(ajustes)} producto(s)."
+        )
+        return ajustes
+
+    def limpiar_lote(self) -> None:
+        """Vacia la lista de carga inicial."""
+        self.items_carga_inicial.clear()
+        self.tabla_lote.setRowCount(0)
+
+    def _refrescar_tabla_lote(self) -> None:
+        self.tabla_lote.setRowCount(len(self.items_carga_inicial))
+        for fila, item in enumerate(self.items_carga_inicial):
+            self.tabla_lote.setItem(
+                fila, 0, QTableWidgetItem(item.codigo_producto)
+            )
+            self.tabla_lote.setItem(
+                fila, 1, QTableWidgetItem(str(item.cantidad))
+            )
+            self.tabla_lote.setItem(fila, 2, QTableWidgetItem(item.motivo))
+
+    def _mostrar_error(self, mensaje: str) -> None:
+        self.ultimo_error = mensaje
+        self.ultimo_mensaje = ""
+        self.etiqueta_estado.setStyleSheet("color: #b91c1c; font-weight: bold;")
+        self.etiqueta_estado.setText(mensaje)
+
+    def _mostrar_exito(self, mensaje: str) -> None:
+        self.ultimo_error = ""
+        self.ultimo_mensaje = mensaje
+        self.etiqueta_estado.setStyleSheet("color: #15803d; font-weight: bold;")
+        self.etiqueta_estado.setText(mensaje)

@@ -1,0 +1,920 @@
+"""Pantalla del caso de uso 6.1: Realizar una venta (con lector de codigos y atajos de teclado)."""
+
+from decimal import Decimal
+import logging
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QComboBox,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from uuid import UUID
+
+from logica.caja import ErrorCaja, MedioPago
+from logica.stock import DatosAjusteStock, ErrorStock
+from logica.usuarios import DatosUsuario, ErrorUsuarios
+from logica.ventas import (
+    MEDIOS_PAGO_VENTA,
+    DatosComprobanteVenta,
+    DatosPromocion,
+    DatosVenta,
+    DatosVentaEnCurso,
+    ErrorEmisionFacturaARCA,
+    ErrorStockInsuficienteVenta,
+    ErrorVentas,
+    TipoComprobanteVenta,
+)
+from ui.contexto import (
+    DOC_TIPO_CONSUMIDOR_FINAL,
+    DOC_TIPO_CUIT,
+    DOC_TIPO_DNI,
+    ETIQUETAS_TIPO_COMPROBANTE,
+    ContextoServiciosUI,
+    etiqueta_medio_pago,
+    formatear_moneda,
+    normalizar_codigo_lector,
+    parsear_decimal,
+    parsear_entero,
+)
+
+logger = logging.getLogger("indumentaria.ui.venta")
+
+
+class PantallaRealizarVenta(QWidget):
+    """Pantalla para realizar una venta con soporte de lector HID y atajos de teclado (CU 6.1)."""
+
+    venta_confirmada = Signal(object)
+    solicitar_ir_a_ajustar_stock = Signal(str)
+
+    def __init__(
+        self,
+        contexto: ContextoServiciosUI,
+        usuario: DatosUsuario,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._contexto = contexto
+        self._usuario = usuario
+        self.venta_en_curso: DatosVentaEnCurso | None = None
+        self.ultima_venta_confirmada: DatosVenta | None = None
+        self.codigo_bloqueado_stock: str | None = None
+        self.promociones_vigentes: list[DatosPromocion] = []
+        self.ultimo_error: str = ""
+        self.ultimo_mensaje: str = ""
+
+        self._construir_interfaz()
+        self._configurar_atajos_teclado()
+        self.cargar_promociones_vigentes()
+
+    def _construir_interfaz(self) -> None:
+        diseno = QVBoxLayout(self)
+
+        fila_cabecera = QHBoxLayout()
+        titulo = QLabel("Realizar una venta")
+        titulo.setStyleSheet("font-size: 16px; font-weight: bold;")
+        leyenda_atajos = QLabel(
+            "Atajos: [F2] Codigo | [F4] Ticket | [F5] Factura B | [F6] Pago | [F10/Ctrl+Enter] Confirmar | [Esc] Cancelar"
+        )
+        leyenda_atajos.setStyleSheet("color: #4b5563; font-size: 12px;")
+        fila_cabecera.addWidget(titulo)
+        fila_cabecera.addStretch(1)
+        fila_cabecera.addWidget(leyenda_atajos)
+        diseno.addLayout(fila_cabecera)
+
+        # Paso 1 y 2: Iniciar venta y escaneo de codigo de barras
+        grupo_carga = QGroupBox("1. Carga de productos (lector de codigo de barras o teclado)", self)
+        fila_carga = QHBoxLayout(grupo_carga)
+
+        self.boton_iniciar_venta = QPushButton("Iniciar venta (F2)", grupo_carga)
+        self.boton_iniciar_venta.clicked.connect(self.iniciar_nueva_venta)
+
+        self.campo_codigo_producto = QLineEdit(grupo_carga)
+        self.campo_codigo_producto.setPlaceholderText(
+            "Escanear codigo de barras (Enter) o escribir codigo..."
+        )
+        self.campo_codigo_producto.returnPressed.connect(
+            self.agregar_producto_desde_campo
+        )
+
+        self.campo_cantidad = QSpinBox(grupo_carga)
+        self.campo_cantidad.setMinimum(1)
+        self.campo_cantidad.setMaximum(9999)
+        self.campo_cantidad.setValue(1)
+
+        self.boton_agregar_producto = QPushButton("Agregar", grupo_carga)
+        self.boton_agregar_producto.clicked.connect(
+            self.agregar_producto_desde_campo
+        )
+
+        fila_carga.addWidget(self.boton_iniciar_venta)
+        fila_carga.addWidget(QLabel("Codigo:", grupo_carga))
+        fila_carga.addWidget(self.campo_codigo_producto, stretch=1)
+        fila_carga.addWidget(QLabel("Cant.:", grupo_carga))
+        fila_carga.addWidget(self.campo_cantidad)
+        fila_carga.addWidget(self.boton_agregar_producto)
+        diseno.addWidget(grupo_carga)
+
+        # Panel de Extension 2b: Ajuste de stock desde venta (exclusivo Administrador cuando stock=0)
+        self.grupo_ajuste_stock_bloqueado = QGroupBox(
+            "Extension 2b: Producto sin stock - Ajuste rapido de Administrador",
+            self,
+        )
+        fila_ajuste = QHBoxLayout(self.grupo_ajuste_stock_bloqueado)
+        self.etiqueta_codigo_bloqueado = QLabel("", self.grupo_ajuste_stock_bloqueado)
+        self.campo_nueva_cantidad_stock = QSpinBox(
+            self.grupo_ajuste_stock_bloqueado
+        )
+        self.campo_nueva_cantidad_stock.setMinimum(1)
+        self.campo_nueva_cantidad_stock.setMaximum(99999)
+        self.campo_nueva_cantidad_stock.setValue(10)
+        self.campo_motivo_ajuste_venta = QLineEdit(
+            self.grupo_ajuste_stock_bloqueado
+        )
+        self.campo_motivo_ajuste_venta.setText("Ajuste desde venta por stock 0")
+        self.boton_aplicar_ajuste_en_venta = QPushButton(
+            "Ajustar stock y reintentar", self.grupo_ajuste_stock_bloqueado
+        )
+        self.boton_aplicar_ajuste_en_venta.clicked.connect(
+            self.ejecutar_ajuste_stock_desde_venta
+        )
+        self.boton_ir_pantalla_stock = QPushButton(
+            "Abrir pantalla Ajustar stock", self.grupo_ajuste_stock_bloqueado
+        )
+        self.boton_ir_pantalla_stock.clicked.connect(
+            self._emitir_navegacion_ajuste_stock
+        )
+        fila_ajuste.addWidget(self.etiqueta_codigo_bloqueado)
+        fila_ajuste.addWidget(QLabel("Nueva cant.:", self.grupo_ajuste_stock_bloqueado))
+        fila_ajuste.addWidget(self.campo_nueva_cantidad_stock)
+        fila_ajuste.addWidget(QLabel("Motivo:", self.grupo_ajuste_stock_bloqueado))
+        fila_ajuste.addWidget(self.campo_motivo_ajuste_venta, stretch=1)
+        fila_ajuste.addWidget(self.boton_aplicar_ajuste_en_venta)
+        fila_ajuste.addWidget(self.boton_ir_pantalla_stock)
+        self.grupo_ajuste_stock_bloqueado.setVisible(False)
+        diseno.addWidget(self.grupo_ajuste_stock_bloqueado)
+
+        # Tabla de items de la venta en curso
+        self.tabla_items = QTableWidget(0, 6, self)
+        self.tabla_items.setHorizontalHeaderLabels(
+            [
+                "Codigo",
+                "Producto",
+                "Talle",
+                "Cantidad",
+                "Precio unitario",
+                "Subtotal",
+            ]
+        )
+        self.tabla_items.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+        self.tabla_items.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch
+        )
+        diseno.addWidget(self.tabla_items, stretch=1)
+
+        # Fila intermedia: Comprobante, Descuento y Pagos
+        fila_media = QHBoxLayout()
+
+        # Columna izquierda: Comprobante y descuento
+        grupo_comprobante = QGroupBox("2. Comprobante y descuento", self)
+        form_comp = QFormLayout(grupo_comprobante)
+
+        self.combo_comprobante = QComboBox(grupo_comprobante)
+        for tipo in TipoComprobanteVenta:
+            self.combo_comprobante.addItem(
+                ETIQUETAS_TIPO_COMPROBANTE.get(tipo.value, tipo.value),
+                tipo.value,
+            )
+        self.combo_comprobante.currentIndexChanged.connect(
+            self._al_cambiar_combo_comprobante
+        )
+
+        self.combo_doc_tipo = QComboBox(grupo_comprobante)
+        self.combo_doc_tipo.addItem(
+            "Consumidor Final (sin identificar)", DOC_TIPO_CONSUMIDOR_FINAL
+        )
+        self.combo_doc_tipo.addItem("DNI", DOC_TIPO_DNI)
+        self.combo_doc_tipo.addItem("CUIT", DOC_TIPO_CUIT)
+        self.combo_doc_tipo.currentIndexChanged.connect(
+            self._al_cambiar_combo_comprobante
+        )
+
+        self.campo_doc_nro = QLineEdit(grupo_comprobante)
+        self.campo_doc_nro.setPlaceholderText("0 (opcional)")
+        self.campo_doc_nro.setText("0")
+
+        fila_descuento = QHBoxLayout()
+        self.campo_porcentaje_descuento = QLineEdit(grupo_comprobante)
+        self.campo_porcentaje_descuento.setPlaceholderText("% desc. (ej: 10)")
+        self.boton_aplicar_descuento = QPushButton(
+            "Aplicar %", grupo_comprobante
+        )
+        self.boton_aplicar_descuento.clicked.connect(
+            self.aplicar_descuento_porcentual
+        )
+        fila_descuento.addWidget(self.campo_porcentaje_descuento)
+        fila_descuento.addWidget(self.boton_aplicar_descuento)
+
+        form_comp.addRow("Comprobante (F4/F5):", self.combo_comprobante)
+        form_comp.addRow("Tipo Doc.:", self.combo_doc_tipo)
+        form_comp.addRow("Nro. Doc.:", self.campo_doc_nro)
+        form_comp.addRow("Descuento global:", fila_descuento)
+        fila_media.addWidget(grupo_comprobante, stretch=1)
+
+        # Columna derecha: Pagos multiples (Subfuncion 6.14)
+        grupo_pagos = QGroupBox("3. Registrar pagos (F6)", self)
+        diseno_pagos = QVBoxLayout(grupo_pagos)
+
+        fila_nuevo_pago = QHBoxLayout()
+        self.combo_medio_pago = QComboBox(grupo_pagos)
+        for medio in MEDIOS_PAGO_VENTA:
+            self.combo_medio_pago.addItem(
+                etiqueta_medio_pago(medio), medio.value
+            )
+        self.combo_medio_pago.currentIndexChanged.connect(
+            self._al_cambiar_medio_pago
+        )
+
+        self.combo_promocion = QComboBox(grupo_pagos)
+        self.combo_promocion.setEnabled(False)
+
+        self.campo_importe_pago = QLineEdit(grupo_pagos)
+        self.campo_importe_pago.setPlaceholderText("Importe ($)")
+        self.campo_importe_pago.returnPressed.connect(
+            self.agregar_pago_desde_campo
+        )
+
+        self.boton_agregar_pago = QPushButton("Agregar pago", grupo_pagos)
+        self.boton_agregar_pago.clicked.connect(self.agregar_pago_desde_campo)
+
+        self.boton_limpiar_pagos = QPushButton("Limpiar pagos", grupo_pagos)
+        self.boton_limpiar_pagos.clicked.connect(self.limpiar_pagos_venta)
+
+        fila_nuevo_pago.addWidget(self.combo_medio_pago)
+        fila_nuevo_pago.addWidget(self.combo_promocion)
+        fila_nuevo_pago.addWidget(self.campo_importe_pago, stretch=1)
+        fila_nuevo_pago.addWidget(self.boton_agregar_pago)
+        fila_nuevo_pago.addWidget(self.boton_limpiar_pagos)
+        diseno_pagos.addLayout(fila_nuevo_pago)
+
+        self.tabla_pagos = QTableWidget(0, 2, grupo_pagos)
+        self.tabla_pagos.setHorizontalHeaderLabels(["Medio de pago", "Importe"])
+        self.tabla_pagos.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+        self.tabla_pagos.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch
+        )
+        self.tabla_pagos.setMaximumHeight(110)
+        diseno_pagos.addWidget(self.tabla_pagos)
+        fila_media.addWidget(grupo_pagos, stretch=1)
+
+        diseno.addLayout(fila_media)
+
+        # Panel de Extension 7a: Contingencia ante falla de ARCA
+        self.grupo_contingencia_arca = QGroupBox(
+            "Extension 7a: Falla de comunicacion o rechazo en ARCA", self
+        )
+        fila_arca = QHBoxLayout(self.grupo_contingencia_arca)
+        self.etiqueta_falla_arca = QLabel("", self.grupo_contingencia_arca)
+        self.etiqueta_falla_arca.setWordWrap(True)
+        self.boton_reintentar_arca = QPushButton(
+            "Reintentar Factura B en ARCA", self.grupo_contingencia_arca
+        )
+        self.boton_reintentar_arca.clicked.connect(
+            self.reintentar_confirmacion_factura_b
+        )
+        self.boton_emitir_ticket_contingencia = QPushButton(
+            "Emitir Ticket no fiscal", self.grupo_contingencia_arca
+        )
+        self.boton_emitir_ticket_contingencia.clicked.connect(
+            self.confirmar_como_ticket_no_fiscal
+        )
+        fila_arca.addWidget(self.etiqueta_falla_arca, stretch=1)
+        fila_arca.addWidget(self.boton_reintentar_arca)
+        fila_arca.addWidget(self.boton_emitir_ticket_contingencia)
+        self.grupo_contingencia_arca.setVisible(False)
+        diseno.addWidget(self.grupo_contingencia_arca)
+
+        # Resumen de totales y botones de confirmacion / cancelacion
+        fila_inferior = QHBoxLayout()
+        self.etiqueta_resumen_totales = QLabel(
+            "Total: $ 0.00 | Pagado: $ 0.00 | Pendiente: $ 0.00", self
+        )
+        self.etiqueta_resumen_totales.setStyleSheet(
+            "font-size: 14px; font-weight: bold;"
+        )
+
+        self.boton_confirmar_venta = QPushButton(
+            "Confirmar venta (F10)", self
+        )
+        self.boton_confirmar_venta.clicked.connect(self.confirmar_venta_actual)
+
+        self.boton_cancelar_venta = QPushButton("Cancelar venta (Esc)", self)
+        self.boton_cancelar_venta.clicked.connect(self.cancelar_venta_actual)
+
+        self.boton_reimprimir_comprobante = QPushButton(
+            "Reimprimir ultimo comprobante", self
+        )
+        self.boton_reimprimir_comprobante.clicked.connect(
+            self.reimprimir_ultimo_comprobante
+        )
+
+        fila_inferior.addWidget(self.etiqueta_resumen_totales, stretch=1)
+        fila_inferior.addWidget(self.boton_confirmar_venta)
+        fila_inferior.addWidget(self.boton_cancelar_venta)
+        fila_inferior.addWidget(self.boton_reimprimir_comprobante)
+        diseno.addLayout(fila_inferior)
+
+        self.etiqueta_estado = QLabel("", self)
+        self.etiqueta_estado.setWordWrap(True)
+        diseno.addWidget(self.etiqueta_estado)
+
+    def _configurar_atajos_teclado(self) -> None:
+        """Registra los atajos de teclado para operar la venta rapidamente."""
+        self.atajo_f2 = QShortcut(QKeySequence(Qt.Key.Key_F2), self)
+        self.atajo_f2.activated.connect(self.activar_atajo_foco_codigo)
+
+        self.atajo_f4 = QShortcut(QKeySequence(Qt.Key.Key_F4), self)
+        self.atajo_f4.activated.connect(self.activar_atajo_ticket_no_fiscal)
+
+        self.atajo_f5 = QShortcut(QKeySequence(Qt.Key.Key_F5), self)
+        self.atajo_f5.activated.connect(self.activar_atajo_factura_b)
+
+        self.atajo_f6 = QShortcut(QKeySequence(Qt.Key.Key_F6), self)
+        self.atajo_f6.activated.connect(self.activar_atajo_foco_pago)
+
+        self.atajo_f10 = QShortcut(QKeySequence(Qt.Key.Key_F10), self)
+        self.atajo_f10.activated.connect(self.confirmar_venta_actual)
+
+        self.atajo_ctrl_enter = QShortcut(
+            QKeySequence("Ctrl+Return"), self
+        )
+        self.atajo_ctrl_enter.activated.connect(self.confirmar_venta_actual)
+
+        self.atajo_esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
+        self.atajo_esc.activated.connect(self.cancelar_venta_actual)
+
+    def actualizar_usuario(self, usuario: DatosUsuario) -> None:
+        """Actualiza el usuario activo en la pantalla."""
+        self._usuario = usuario
+        self.grupo_ajuste_stock_bloqueado.setVisible(False)
+        self.cargar_promociones_vigentes()
+
+    def cargar_promociones_vigentes(self) -> list[DatosPromocion]:
+        """Carga las promociones vigentes para ofrecerlas cuando se elige credito en cuotas (CU 6.1 paso 5b)."""
+        try:
+            promociones = self._contexto.gestion_ventas.listar_promociones(
+                actor_id=self._usuario.id,
+                solo_vigentes=True,
+            )
+        except (ErrorVentas, ErrorUsuarios):
+            promociones = []
+
+        self.promociones_vigentes = promociones
+        promo_previa = self.combo_promocion.currentData()
+        self.combo_promocion.clear()
+        if not promociones:
+            self.combo_promocion.addItem("Sin promociones vigentes", "")
+        else:
+            for promo in promociones:
+                etiqueta = (
+                    f"{promo.nombre} ({promo.cuotas} cuotas - "
+                    f"+{promo.porcentaje_recargo:.2f}%)"
+                )
+                self.combo_promocion.addItem(etiqueta, str(promo.id))
+            if promo_previa:
+                idx = self.combo_promocion.findData(str(promo_previa))
+                if idx >= 0:
+                    self.combo_promocion.setCurrentIndex(idx)
+
+        self._al_cambiar_medio_pago()
+        return promociones
+
+    def _al_cambiar_medio_pago(self) -> None:
+        medio_valor = str(
+            self.combo_medio_pago.currentData() or MedioPago.EFECTIVO.value
+        )
+        es_cuotas = medio_valor == MedioPago.CREDITO_CUOTAS.value
+        self.combo_promocion.setEnabled(
+            es_cuotas and bool(self.promociones_vigentes)
+        )
+
+    # =========================================================================
+    # Acciones de atajos de teclado
+    # =========================================================================
+
+    def activar_atajo_foco_codigo(self) -> None:
+        """Atajo F2: inicia la venta si no existe una en curso y enfoca el campo de codigo."""
+        if self.venta_en_curso is None:
+            self.iniciar_nueva_venta()
+        self.campo_codigo_producto.setFocus()
+        self.campo_codigo_producto.selectAll()
+
+    def activar_atajo_ticket_no_fiscal(self) -> None:
+        """Atajo F4: selecciona Ticket no fiscal."""
+        indice = self.combo_comprobante.findData(
+            TipoComprobanteVenta.TICKET_NO_FISCAL.value
+        )
+        if indice >= 0:
+            self.combo_comprobante.setCurrentIndex(indice)
+        self._sincronizar_comprobante_en_logica()
+
+    def activar_atajo_factura_b(self) -> None:
+        """Atajo F5: selecciona Factura B."""
+        indice = self.combo_comprobante.findData(
+            TipoComprobanteVenta.FACTURA_B.value
+        )
+        if indice >= 0:
+            self.combo_comprobante.setCurrentIndex(indice)
+        self._sincronizar_comprobante_en_logica()
+
+    def activar_atajo_foco_pago(self) -> None:
+        """Atajo F6: enfoca el campo de importe de pago y sugiere el saldo pendiente."""
+        if (
+            self.venta_en_curso is not None
+            and self.venta_en_curso.saldo_pendiente > Decimal("0.00")
+            and not self.campo_importe_pago.text().strip()
+        ):
+            self.campo_importe_pago.setText(
+                f"{self.venta_en_curso.saldo_pendiente:.2f}"
+            )
+        self.campo_importe_pago.setFocus()
+        self.campo_importe_pago.selectAll()
+
+    # =========================================================================
+    # Operaciones del Caso de Uso 6.1
+    # =========================================================================
+
+    def iniciar_nueva_venta(self) -> DatosVentaEnCurso | None:
+        """Paso 1: Inicia una nueva venta en curso delegando en GestionVentas.iniciar_venta."""
+        self.grupo_ajuste_stock_bloqueado.setVisible(False)
+        self.grupo_contingencia_arca.setVisible(False)
+        self.cargar_promociones_vigentes()
+        try:
+            venta = self._contexto.gestion_ventas.iniciar_venta(
+                actor_id=self._usuario.id
+            )
+        except (ErrorVentas, ErrorCaja, ErrorUsuarios) as exc:
+            logger.warning("No se pudo iniciar la venta en UI: %s", exc)
+            self._mostrar_error(str(exc))
+            return None
+
+        self.venta_en_curso = venta
+        self._actualizar_vista_venta_en_curso(venta)
+        self._mostrar_exito(
+            "Venta iniciada. Escanee o ingrese el codigo del producto."
+        )
+        self.campo_codigo_producto.setFocus()
+        return venta
+
+    def agregar_producto_desde_campo(self) -> DatosVentaEnCurso | None:
+        """Paso 2: Agrega un producto por su codigo (desde lector HID o teclado)."""
+        if self.venta_en_curso is None:
+            iniciada = self.iniciar_nueva_venta()
+            if iniciada is None:
+                return None
+
+        assert self.venta_en_curso is not None
+        codigo = normalizar_codigo_lector(self.campo_codigo_producto.text())
+        self.campo_codigo_producto.setText(codigo)
+        cantidad = int(self.campo_cantidad.value())
+
+        self.grupo_ajuste_stock_bloqueado.setVisible(False)
+        self.codigo_bloqueado_stock = None
+
+        try:
+            actualizada = (
+                self._contexto.gestion_ventas.agregar_producto_a_venta(
+                    self.venta_en_curso.id,
+                    codigo_producto=codigo,
+                    cantidad=cantidad,
+                    actor_id=self._usuario.id,
+                )
+            )
+        except ErrorStockInsuficienteVenta as exc:
+            logger.warning("Producto bloqueado por stock en UI: %s", exc)
+            self.codigo_bloqueado_stock = exc.codigo_producto
+            if exc.ofrece_ajuste_stock:
+                self.etiqueta_codigo_bloqueado.setText(
+                    f"Codigo '{exc.codigo_producto}' sin stock (disp: {exc.stock_disponible})."
+                )
+                self.grupo_ajuste_stock_bloqueado.setVisible(True)
+            else:
+                self.grupo_ajuste_stock_bloqueado.setVisible(False)
+            self._mostrar_error(str(exc))
+            self.campo_codigo_producto.selectAll()
+            self.campo_codigo_producto.setFocus()
+            return None
+        except (ErrorVentas, ErrorCaja, ErrorUsuarios) as exc:
+            logger.warning("Rechazo al agregar producto a venta en UI: %s", exc)
+            self._mostrar_error(str(exc))
+            self.campo_codigo_producto.selectAll()
+            self.campo_codigo_producto.setFocus()
+            return None
+
+        self.venta_en_curso = actualizada
+        self._actualizar_vista_venta_en_curso(actualizada)
+        self.campo_codigo_producto.clear()
+        self.campo_cantidad.setValue(1)
+        self.campo_codigo_producto.setFocus()
+        self._mostrar_exito(
+            f"Producto '{codigo}' agregado. Total actual: {formatear_moneda(actualizada.total)}."
+        )
+        return actualizada
+
+    def ejecutar_ajuste_stock_desde_venta(self) -> DatosAjusteStock | None:
+        """Extension 2b: Ajusta el stock como Administrador y vuelve al paso 2."""
+        if not self.codigo_bloqueado_stock:
+            return None
+        codigo = self.codigo_bloqueado_stock
+        nueva_cantidad = int(self.campo_nueva_cantidad_stock.value())
+        motivo = self.campo_motivo_ajuste_venta.text().strip()
+
+        try:
+            ajuste = self._contexto.gestion_ventas.ajustar_stock_desde_venta(
+                codigo_producto=codigo,
+                cantidad_nueva=nueva_cantidad,
+                motivo=motivo,
+                actor_id=self._usuario.id,
+            )
+        except (ErrorVentas, ErrorStock, ErrorUsuarios) as exc:
+            self._mostrar_error(str(exc))
+            return None
+
+        self.grupo_ajuste_stock_bloqueado.setVisible(False)
+        self.campo_codigo_producto.setText(codigo)
+        self._mostrar_exito(
+            f"Stock de '{codigo}' ajustado a {ajuste.cantidad_nueva}. "
+            "Puede continuar agregando el producto."
+        )
+        self.agregar_producto_desde_campo()
+        return ajuste
+
+    def _emitir_navegacion_ajuste_stock(self) -> None:
+        if self.codigo_bloqueado_stock:
+            self.solicitar_ir_a_ajustar_stock.emit(self.codigo_bloqueado_stock)
+
+    def aplicar_descuento_porcentual(self) -> DatosVentaEnCurso | None:
+        """Aplica un porcentaje de descuento global sobre la venta en curso."""
+        if self.venta_en_curso is None:
+            self._mostrar_error("Inicie una venta antes de aplicar descuentos.")
+            return None
+        texto = self.campo_porcentaje_descuento.text().strip() or "0.00"
+        try:
+            porcentaje = parsear_decimal(texto, "porcentaje_descuento")
+        except ValueError as exc:
+            self._mostrar_error(str(exc))
+            return None
+
+        try:
+            actualizada = self._contexto.gestion_ventas.aplicar_descuento_venta(
+                self.venta_en_curso.id,
+                actor_id=self._usuario.id,
+                porcentaje_descuento=porcentaje,
+            )
+        except (ErrorVentas, ErrorUsuarios) as exc:
+            self._mostrar_error(str(exc))
+            return None
+
+        self.venta_en_curso = actualizada
+        self._actualizar_vista_venta_en_curso(actualizada)
+        self._mostrar_exito(
+            f"Descuento aplicado. Total: {formatear_moneda(actualizada.total)}."
+        )
+        return actualizada
+
+    def _al_cambiar_combo_comprobante(self) -> None:
+        if self.venta_en_curso is not None:
+            self._sincronizar_comprobante_en_logica()
+
+    def _leer_documento_comprador(self) -> tuple[int, int] | None:
+        doc_tipo = int(
+            self.combo_doc_tipo.currentData() or DOC_TIPO_CONSUMIDOR_FINAL
+        )
+        texto_nro = self.campo_doc_nro.text().strip() or "0"
+        try:
+            doc_nro = parsear_entero(texto_nro, "numero de documento")
+        except ValueError as exc:
+            self._mostrar_error(str(exc))
+            return None
+        return doc_tipo, doc_nro
+
+    def _sincronizar_comprobante_en_logica(self) -> DatosVentaEnCurso | None:
+        """Paso 4: Selecciona el comprobante en la venta en curso."""
+        if self.venta_en_curso is None:
+            return None
+        datos_doc = self._leer_documento_comprador()
+        if datos_doc is None:
+            return None
+        doc_tipo, doc_nro = datos_doc
+        tipo_valor = str(
+            self.combo_comprobante.currentData()
+            or TipoComprobanteVenta.TICKET_NO_FISCAL.value
+        )
+
+        try:
+            actualizada = (
+                self._contexto.gestion_ventas.seleccionar_comprobante_venta(
+                    self.venta_en_curso.id,
+                    tipo_valor,
+                    actor_id=self._usuario.id,
+                    doc_tipo=doc_tipo,
+                    doc_nro=doc_nro,
+                )
+            )
+        except (ErrorVentas, ErrorUsuarios) as exc:
+            self._mostrar_error(str(exc))
+            return None
+
+        self.venta_en_curso = actualizada
+        self._actualizar_vista_venta_en_curso(actualizada)
+        return actualizada
+
+    def agregar_pago_desde_campo(self) -> DatosVentaEnCurso | None:
+        """Paso 5: Registra un medio de pago y su importe (Subfuncion 6.14)."""
+        if self.venta_en_curso is None:
+            self._mostrar_error("Inicie una venta antes de registrar pagos.")
+            return None
+
+        medio_valor = str(
+            self.combo_medio_pago.currentData() or MedioPago.EFECTIVO.value
+        )
+        texto_importe = self.campo_importe_pago.text().strip()
+        if not texto_importe and self.venta_en_curso.saldo_pendiente > Decimal("0.00"):
+            importe = self.venta_en_curso.saldo_pendiente
+        else:
+            try:
+                importe = parsear_decimal(texto_importe, "importe de pago")
+            except ValueError as exc:
+                self._mostrar_error(str(exc))
+                return None
+
+        promocion_id: UUID | None = None
+        if medio_valor == MedioPago.CREDITO_CUOTAS.value:
+            dato_promo = self.combo_promocion.currentData()
+            if isinstance(dato_promo, UUID):
+                promocion_id = dato_promo
+            elif isinstance(dato_promo, str) and dato_promo.strip():
+                try:
+                    promocion_id = UUID(dato_promo.strip())
+                except ValueError:
+                    promocion_id = None
+
+        try:
+            actualizada = (
+                self._contexto.gestion_ventas.registrar_pago_en_venta(
+                    self.venta_en_curso.id,
+                    medio_pago=medio_valor,
+                    importe=importe,
+                    actor_id=self._usuario.id,
+                    promocion_id=promocion_id,
+                )
+            )
+        except (ErrorVentas, ErrorUsuarios) as exc:
+            logger.warning("Rechazo de pago en UI: %s", exc)
+            self._mostrar_error(str(exc))
+            return None
+
+        self.venta_en_curso = actualizada
+        self.campo_importe_pago.clear()
+        self._actualizar_vista_venta_en_curso(actualizada)
+        ultimo_pago = actualizada.pagos[-1] if actualizada.pagos else None
+        importe_mostrado = (
+            ultimo_pago.importe if ultimo_pago is not None else importe
+        )
+        self._mostrar_exito(
+            f"Pago registrado ({etiqueta_medio_pago(medio_valor)}: {formatear_moneda(importe_mostrado)}). "
+            f"Saldo pendiente: {formatear_moneda(actualizada.saldo_pendiente)}."
+        )
+        return actualizada
+
+    def limpiar_pagos_venta(self) -> DatosVentaEnCurso | None:
+        """Extension 6a: Limpia los pagos cargados para ajustarlos."""
+        if self.venta_en_curso is None:
+            return None
+        try:
+            actualizada = (
+                self._contexto.gestion_ventas.reemplazar_pagos_en_venta(
+                    self.venta_en_curso.id,
+                    pagos=(),
+                    actor_id=self._usuario.id,
+                )
+            )
+        except (ErrorVentas, ErrorUsuarios) as exc:
+            self._mostrar_error(str(exc))
+            return None
+
+        self.venta_en_curso = actualizada
+        self._actualizar_vista_venta_en_curso(actualizada)
+        self._mostrar_exito("Pagos reiniciados. Ingrese los nuevos importes.")
+        return actualizada
+
+    def confirmar_venta_actual(self) -> DatosVenta | None:
+        """Pasos 6 a 9: Confirma la venta en curso."""
+        return self._ejecutar_confirmacion_venta(tipo_comprobante_forzado=None)
+
+    def reintentar_confirmacion_factura_b(self) -> DatosVenta | None:
+        """Extension 7a (opcion 1): Reintenta emitir la Factura B ante ARCA."""
+        return self._ejecutar_confirmacion_venta(
+            tipo_comprobante_forzado=TipoComprobanteVenta.FACTURA_B
+        )
+
+    def confirmar_como_ticket_no_fiscal(self) -> DatosVenta | None:
+        """Extension 7a (opcion 2): Continua como 4a emitiendo un ticket no fiscal."""
+        indice = self.combo_comprobante.findData(
+            TipoComprobanteVenta.TICKET_NO_FISCAL.value
+        )
+        if indice >= 0:
+            self.combo_comprobante.setCurrentIndex(indice)
+        return self._ejecutar_confirmacion_venta(
+            tipo_comprobante_forzado=TipoComprobanteVenta.TICKET_NO_FISCAL
+        )
+
+    def _ejecutar_confirmacion_venta(
+        self,
+        *,
+        tipo_comprobante_forzado: TipoComprobanteVenta | None,
+    ) -> DatosVenta | None:
+        if self.venta_en_curso is None:
+            self._mostrar_error("No hay ninguna venta en curso para confirmar.")
+            return None
+
+        datos_doc = self._leer_documento_comprador()
+        if datos_doc is None:
+            return None
+        doc_tipo, doc_nro = datos_doc
+
+        tipo_comp = (
+            tipo_comprobante_forzado
+            if tipo_comprobante_forzado is not None
+            else TipoComprobanteVenta.desde_valor(
+                str(
+                    self.combo_comprobante.currentData()
+                    or TipoComprobanteVenta.TICKET_NO_FISCAL.value
+                )
+            )
+        )
+
+        self.grupo_contingencia_arca.setVisible(False)
+
+        try:
+            venta_confirmada = self._contexto.gestion_ventas.confirmar_venta(
+                self.venta_en_curso.id,
+                actor_id=self._usuario.id,
+                tipo_comprobante=tipo_comp,
+                doc_tipo=doc_tipo,
+                doc_nro=doc_nro,
+            )
+        except ErrorEmisionFacturaARCA as exc:
+            logger.warning("Falla de ARCA al confirmar Factura B en UI: %s", exc)
+            self.etiqueta_falla_arca.setText(str(exc))
+            self.grupo_contingencia_arca.setVisible(True)
+            self._mostrar_error(str(exc))
+            return None
+        except (ErrorVentas, ErrorCaja, ErrorStock, ErrorUsuarios) as exc:
+            logger.warning("Rechazo al confirmar venta en UI: %s", exc)
+            self._mostrar_error(str(exc))
+            return None
+
+        self.ultima_venta_confirmada = venta_confirmada
+        self.venta_en_curso = None
+        self._limpiar_vista_venta()
+
+        comp = venta_confirmada.comprobante
+        detalle_cae = f" | CAE: {comp.cae}" if comp.cae else ""
+        self._mostrar_exito(
+            f"Venta confirmada exitosamente (Comprobante #{comp.numero_comprobante} "
+            f"- {ETIQUETAS_TIPO_COMPROBANTE.get(str(comp.tipo_comprobante), str(comp.tipo_comprobante))}"
+            f"{detalle_cae} | Total: {formatear_moneda(venta_confirmada.total)})."
+        )
+        self.venta_confirmada.emit(venta_confirmada)
+        return venta_confirmada
+
+    def cancelar_venta_actual(self) -> None:
+        """Extension 2c: Cancela la venta en curso sin registrar nada."""
+        if self.venta_en_curso is None:
+            self._mostrar_error("No hay ninguna venta en curso para cancelar.")
+            return
+
+        venta_id = self.venta_en_curso.id
+        try:
+            self._contexto.gestion_ventas.cancelar_venta(
+                venta_id,
+                actor_id=self._usuario.id,
+            )
+        except (ErrorVentas, ErrorUsuarios) as exc:
+            self._mostrar_error(str(exc))
+            return
+
+        self.venta_en_curso = None
+        self.grupo_ajuste_stock_bloqueado.setVisible(False)
+        self.grupo_contingencia_arca.setVisible(False)
+        self._limpiar_vista_venta()
+        self._mostrar_exito("Venta cancelada. No se registraron movimientos.")
+
+    def reimprimir_ultimo_comprobante(self) -> DatosComprobanteVenta | None:
+        """Reimprime el comprobante de la ultima venta confirmada en la pantalla."""
+        if self.ultima_venta_confirmada is None:
+            self._mostrar_error(
+                "No hay ninguna venta confirmada recientemente para reimprimir."
+            )
+            return None
+        try:
+            comp = self._contexto.gestion_ventas.reimprimir_comprobante(
+                self.ultima_venta_confirmada.id,
+                actor_id=self._usuario.id,
+            )
+        except (ErrorVentas, ErrorUsuarios) as exc:
+            logger.warning("Fallo al reimprimir comprobante en UI: %s", exc)
+            self._mostrar_error(str(exc))
+            return None
+
+        self._mostrar_exito(
+            f"Comprobante #{comp.numero_comprobante} reimpreso exitosamente."
+        )
+        return comp
+
+    # =========================================================================
+    # Sincronizacion visual
+    # =========================================================================
+
+    def _actualizar_vista_venta_en_curso(
+        self, venta: DatosVentaEnCurso
+    ) -> None:
+        self.tabla_items.setRowCount(len(venta.items))
+        for fila, item in enumerate(venta.items):
+            valores = [
+                item.codigo_producto,
+                item.nombre,
+                item.talle,
+                str(item.cantidad),
+                formatear_moneda(item.precio_unitario),
+                formatear_moneda(item.subtotal),
+            ]
+            for col, texto in enumerate(valores):
+                self.tabla_items.setItem(fila, col, QTableWidgetItem(texto))
+
+        self.tabla_pagos.setRowCount(len(venta.pagos))
+        for fila, pago in enumerate(venta.pagos):
+            etiqueta = etiqueta_medio_pago(pago.medio_pago)
+            if pago.cuotas > 1:
+                etiqueta = (
+                    f"{etiqueta} ({pago.cuotas} cuotas, "
+                    f"recargo {formatear_moneda(pago.recargo)})"
+                )
+            self.tabla_pagos.setItem(fila, 0, QTableWidgetItem(etiqueta))
+            self.tabla_pagos.setItem(
+                fila, 1, QTableWidgetItem(formatear_moneda(pago.importe))
+            )
+
+        segmento_recargo = (
+            f"Recargo: {formatear_moneda(venta.recargo_total)} | "
+            if venta.recargo_total > Decimal("0.00")
+            else ""
+        )
+        self.etiqueta_resumen_totales.setText(
+            f"Subtotal: {formatear_moneda(venta.subtotal_lista)} | "
+            f"Desc.: {formatear_moneda(venta.descuento_total)} | "
+            f"{segmento_recargo}"
+            f"Total: {formatear_moneda(venta.total)} | "
+            f"Pagado: {formatear_moneda(venta.total_pagado)} | "
+            f"Pendiente: {formatear_moneda(venta.saldo_pendiente)}"
+        )
+
+    def _limpiar_vista_venta(self) -> None:
+        self.tabla_items.setRowCount(0)
+        self.tabla_pagos.setRowCount(0)
+        self.campo_codigo_producto.clear()
+        self.campo_importe_pago.clear()
+        self.campo_porcentaje_descuento.clear()
+        self.etiqueta_resumen_totales.setText(
+            "Total: $ 0.00 | Pagado: $ 0.00 | Pendiente: $ 0.00"
+        )
+
+    def _mostrar_error(self, mensaje: str) -> None:
+        self.ultimo_error = mensaje
+        self.ultimo_mensaje = ""
+        self.etiqueta_estado.setStyleSheet("color: #b91c1c; font-weight: bold;")
+        self.etiqueta_estado.setText(mensaje)
+
+    def _mostrar_exito(self, mensaje: str) -> None:
+        self.ultimo_error = ""
+        self.ultimo_mensaje = mensaje
+        self.etiqueta_estado.setStyleSheet("color: #15803d; font-weight: bold;")
+        self.etiqueta_estado.setText(mensaje)

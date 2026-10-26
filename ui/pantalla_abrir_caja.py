@@ -1,0 +1,161 @@
+"""Pantalla del caso de uso 6.3: Abrir caja."""
+
+from decimal import Decimal
+import logging
+
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from logica.caja import DatosJornadaCaja, ErrorCaja
+from logica.usuarios import DatosUsuario, ErrorUsuarios
+from ui.contexto import (
+    ContextoServiciosUI,
+    formatear_fecha_hora,
+    formatear_moneda,
+    parsear_decimal,
+)
+
+logger = logging.getLogger("indumentaria.ui.abrir_caja")
+
+
+class PantallaAbrirCaja(QWidget):
+    """Pantalla para abrir la jornada de caja (CU 6.3)."""
+
+    caja_abierta = Signal(object)
+
+    def __init__(
+        self,
+        contexto: ContextoServiciosUI,
+        usuario: DatosUsuario,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._contexto = contexto
+        self._usuario = usuario
+        self.jornada_actual: DatosJornadaCaja | None = None
+        self.ultimo_error: str = ""
+        self.ultimo_mensaje: str = ""
+
+        self._construir_interfaz()
+
+    def _construir_interfaz(self) -> None:
+        diseno = QVBoxLayout(self)
+
+        titulo = QLabel("Abrir caja")
+        titulo.setStyleSheet("font-size: 16px; font-weight: bold;")
+        diseno.addWidget(titulo)
+
+        grupo_estado = QGroupBox("Estado actual de la caja", self)
+        diseno_estado = QVBoxLayout(grupo_estado)
+        self.etiqueta_jornada_actual = QLabel("Sin verificar", grupo_estado)
+        self.boton_refrescar_estado = QPushButton(
+            "Actualizar estado de caja", grupo_estado
+        )
+        self.boton_refrescar_estado.clicked.connect(self.refrescar_estado_caja)
+        diseno_estado.addWidget(self.etiqueta_jornada_actual)
+        diseno_estado.addWidget(self.boton_refrescar_estado)
+        diseno.addWidget(grupo_estado)
+
+        grupo_apertura = QGroupBox("Nueva jornada de caja", self)
+        formulario = QFormLayout(grupo_apertura)
+
+        self.campo_monto_inicial = QLineEdit(grupo_apertura)
+        self.campo_monto_inicial.setPlaceholderText("0.00 (opcional)")
+        self.campo_monto_inicial.returnPressed.connect(self.ejecutar_apertura)
+        formulario.addRow(
+            "Monto inicial en efectivo ($):", self.campo_monto_inicial
+        )
+
+        fila_botones = QHBoxLayout()
+        self.boton_abrir_caja = QPushButton("Abrir caja", grupo_apertura)
+        self.boton_abrir_caja.clicked.connect(self.ejecutar_apertura)
+        fila_botones.addWidget(self.boton_abrir_caja)
+        fila_botones.addStretch(1)
+        formulario.addRow(fila_botones)
+        diseno.addWidget(grupo_apertura)
+
+        self.etiqueta_estado = QLabel("", self)
+        self.etiqueta_estado.setWordWrap(True)
+        diseno.addWidget(self.etiqueta_estado)
+        diseno.addStretch(1)
+
+    def actualizar_usuario(self, usuario: DatosUsuario) -> None:
+        """Actualiza el usuario activo en la pantalla."""
+        self._usuario = usuario
+
+    def refrescar_estado_caja(self) -> DatosJornadaCaja | None:
+        """Consulta en GestionCaja si existe una jornada abierta actualmente."""
+        try:
+            jornada = self._contexto.gestion_caja.obtener_jornada_abierta(
+                actor_id=self._usuario.id
+            )
+        except (ErrorCaja, ErrorUsuarios) as exc:
+            self._mostrar_error(str(exc))
+            return None
+
+        self.jornada_actual = jornada
+        if jornada is None:
+            self.etiqueta_jornada_actual.setText(
+                "Estado: Caja cerrada (lista para abrir una nueva jornada)."
+            )
+        else:
+            self.etiqueta_jornada_actual.setText(
+                f"Estado: Caja ABIERTA (ID: {jornada.id} | "
+                f"Apertura: {formatear_fecha_hora(jornada.fecha_apertura)} | "
+                f"Monto inicial: {formatear_moneda(jornada.monto_inicial_efectivo)})"
+            )
+        return jornada
+
+    def ejecutar_apertura(self) -> DatosJornadaCaja | None:
+        """Abre la caja delegando en GestionCaja.abrir_caja (CU 6.3)."""
+        texto_monto = self.campo_monto_inicial.text().strip()
+        monto_inicial: Decimal | None = None
+        if texto_monto:
+            try:
+                monto_inicial = parsear_decimal(
+                    texto_monto, "monto_inicial_efectivo"
+                )
+            except ValueError as exc:
+                self._mostrar_error(str(exc))
+                return None
+
+        try:
+            jornada = self._contexto.gestion_caja.abrir_caja(
+                actor_id=self._usuario.id,
+                monto_inicial_efectivo=monto_inicial,
+            )
+        except (ErrorCaja, ErrorUsuarios) as exc:
+            logger.warning("Rechazo de apertura de caja en UI: %s", exc)
+            self._mostrar_error(str(exc))
+            return None
+
+        self.jornada_actual = jornada
+        self.campo_monto_inicial.clear()
+        self.refrescar_estado_caja()
+        self._mostrar_exito(
+            f"Caja abierta exitosamente (Jornada {jornada.id}). "
+            f"Monto inicial: {formatear_moneda(jornada.monto_inicial_efectivo)}."
+        )
+        self.caja_abierta.emit(jornada)
+        return jornada
+
+    def _mostrar_error(self, mensaje: str) -> None:
+        self.ultimo_error = mensaje
+        self.ultimo_mensaje = ""
+        self.etiqueta_estado.setStyleSheet("color: #b91c1c; font-weight: bold;")
+        self.etiqueta_estado.setText(mensaje)
+
+    def _mostrar_exito(self, mensaje: str) -> None:
+        self.ultimo_error = ""
+        self.ultimo_mensaje = mensaje
+        self.etiqueta_estado.setStyleSheet("color: #15803d; font-weight: bold;")
+        self.etiqueta_estado.setText(mensaje)

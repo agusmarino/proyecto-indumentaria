@@ -297,8 +297,8 @@ En UML 2.5.1, la relación entre un componente y el artefacto que lo implementa 
 2. **PostgreSQL solo en el despliegue.** Quedó resuelta con las interfaces requeridas sin proveedor dibujado.
 3. **Doble escritura.** Resuelta: Acceso a datos requiere BaseDeDatosLocal y BaseDeDatosNube, que corresponden a las dos bases del despliegue.
 4. **Impresora.** Resuelta: Ventas requiere la interfaz Impresión, que corresponde a la impresora térmica del despliegue.
-5. **Lector de códigos de barras.** Aparece en el despliegue pero no en los componentes. Se asume que alcanza con la interfaz de usuario, pero no está confirmado.
-6. **Archivos pendientes.** La configuración, los certificados de ARCA y los scripts de la base quedaron a definir. Cuando se definan, algunos tendrán contraparte lógica, como el certificado que necesita la Integración con ARCA.
+5. **Lector de códigos de barras.** Resuelta: aparece en el despliegue pero no en los componentes porque se comporta como un teclado USB estándar (emulación HID) y alcanza con la interfaz de usuario.
+6. **Archivos complementarios al `.exe`.** Resuelta en Etapa 13: las migraciones de la base (Alembic) viajan empaquetadas dentro de la distribución `--onedir` del ejecutable (`acceso_datos/migraciones`), mientras que la configuración editable (`.env` para elegir `MODO_BD=local` o `MODO_BD=nube`), los registros (`logs/`) y los certificados de ARCA (`certificados/`) se alojan en `%ProgramData%\SistemaIndumentaria`.
 
 ## 5. Contraste con UML 2.5.1
 
@@ -354,8 +354,7 @@ Nada está clasificado como Incorrecto. Hay un solo punto que requiere revisión
 
 - Qué pasa si una de las dos escrituras falla en modo nube, por ejemplo si no hay internet.
 - Gestión del respaldo de la base local: hoy se escribe en ambas, pero la gestión del respaldo queda fuera del modelo.
-- Archivos necesarios además del `.exe`: configuración (que elige el modo local o nube), certificados de ARCA y scripts de la base.
+- Archivos necesarios además del `.exe`: definidos en `%ProgramData%\SistemaIndumentaria` (`.env` que elige el modo local o nube, `certificados/` de ARCA y `logs/`) y migraciones de Alembic empaquetadas junto al ejecutable e invocadas por el instalador (`--inicializar-bd`).
 - Modelo de la impresora térmica y su forma de comunicación con el sistema.
-- Confirmar que el lector de códigos no necesita una interfaz propia en los componentes.
 - Documento de casos de uso: aún no refleja la doble escritura como requisito especial en todos los casos.
 - Redibujar el diagrama de componentes con la notación formal de UML, si se entrega como diagrama UML estricto.

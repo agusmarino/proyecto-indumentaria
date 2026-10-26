@@ -1,4 +1,4 @@
-"""Excepciones de dominio de la parte Ventas de la Logica de negocio (CU 6.1, 6.2, 6.10 y 6.14)."""
+"""Excepciones de dominio de la parte Ventas de la Logica de negocio (CU 6.1, 6.2, 6.10, 6.11 y 6.14)."""
 
 from decimal import Decimal
 from uuid import UUID
@@ -204,3 +204,24 @@ class ErrorEmisionNotaCreditoARCA(ErrorEmisionComprobanteARCA):
             puede_reintentar=True,
             puede_emitir_ticket_no_fiscal=False,
         )
+
+
+class ErrorImpresionComprobante(ErrorVentas):
+    """Se lanza cuando ocurre un fallo al comunicar o imprimir en la impresora termica."""
+
+
+class ErrorPromocionNoEncontrada(ErrorVentas):
+    """Se lanza cuando la promocion buscada no existe en la base de datos (CU 6.11)."""
+
+
+class ErrorPromocionInvalida(ErrorVentas):
+    """Se lanza cuando los datos de la promocion o su fecha limite son invalidos (CU 6.11 Extension 3a)."""
+
+
+class ErrorPromocionDuplicada(ErrorVentas):
+    """Se lanza cuando ya existe una promocion activa vigente con el mismo nombre y cuotas (CU 6.11 Extension 3b)."""
+
+
+class ErrorPromocionNoVigente(ErrorPagoInvalidoVenta):
+    """Se lanza cuando se intenta pagar en cuotas con una promocion vencida o desactivada (CU 6.11 y 6.14)."""
+

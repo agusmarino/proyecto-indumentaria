@@ -1,4 +1,4 @@
-"""Modelos de dominio, tipos de comprobante y DTOs de la parte Ventas (CU 6.1, 6.2, 6.10 y 6.14)."""
+"""Modelos de dominio, tipos de comprobante, promociones y DTOs de la parte Ventas (CU 6.1, 6.2, 6.10, 6.11 y 6.14)."""
 
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -44,6 +44,33 @@ MEDIOS_PAGO_VENTA_MVP: tuple[MedioPago, ...] = (
     MedioPago.TRANSFERENCIA,
 )
 
+MEDIOS_PAGO_VENTA: tuple[MedioPago, ...] = (
+    MedioPago.EFECTIVO,
+    MedioPago.DEBITO,
+    MedioPago.CREDITO_1_PAGO,
+    MedioPago.CREDITO_CUOTAS,
+    MedioPago.QR,
+    MedioPago.TRANSFERENCIA,
+)
+
+CUOTAS_PROMOCION_VALIDAS: tuple[int, ...] = (2, 3, 4, 6)
+
+
+@dataclass(frozen=True)
+class DatosPromocion:
+    """Representacion inmutable de una promocion de pago en cuotas con recargo (CU 6.11)."""
+
+    id: UUID
+    nombre: str
+    medio_pago: MedioPago
+    cuotas: int
+    porcentaje_recargo: Decimal
+    fecha_limite: date | None
+    activa: bool
+    vigente: bool
+    creado_en: datetime
+
+
 
 @dataclass(frozen=True)
 class ItemVentaEntrada:
@@ -80,6 +107,13 @@ class DatosPagoVenta:
     cuotas: int = 1
     recargo: Decimal = Decimal("0.00")
     id: UUID | None = None
+    promocion_id: UUID | None = None
+
+    @property
+    def monto_base(self) -> Decimal:
+        """Devuelve el monto base cubierto por este pago antes del recargo por cuotas."""
+        return (self.importe - self.recargo).quantize(Decimal("0.01"))
+
 
 
 @dataclass(frozen=True)

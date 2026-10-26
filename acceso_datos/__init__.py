@@ -1,6 +1,12 @@
 """Componente de Acceso a datos."""
 
-from acceso_datos.migraciones import ejecutar_migraciones, revertir_migraciones
+from acceso_datos.migraciones import (
+    asegurar_base_datos_existe,
+    ejecutar_migraciones,
+    inicializar_base_datos,
+    obtener_ruta_migraciones,
+    revertir_migraciones,
+)
 from acceso_datos.modelos import (
     Ajuste,
     ArqueoCaja,
@@ -54,7 +60,10 @@ __all__ = [
     "Usuario",
     "Venta",
     "ahora_buenos_aires",
+    "asegurar_base_datos_existe",
     "crear_proveedores_desde_configuracion",
     "ejecutar_migraciones",
+    "inicializar_base_datos",
+    "obtener_ruta_migraciones",
     "revertir_migraciones",
 ]
