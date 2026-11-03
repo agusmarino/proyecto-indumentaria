@@ -1,19 +1,50 @@
-# Python
+# ==============================================================================
+# Python y Entornos Virtuales
+# ==============================================================================
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Entornos virtuales
 .venv/
 venv/
+ENV/
+env/
+
+# Empaquetado y distribución de Python
+build/
+dist/
+*.egg-info/
+.eggs/
+eggs/
+parts/
+var/
+sdist/
+develop-eggs/
+.installed.cfg
+*.egg
+
+# ==============================================================================
+# Pruebas, Cobertura y Linter
+# ==============================================================================
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
 
-# Empaquetado
-build/
-dist/
-
-# Secretos y configuración local: nunca se versionan
+# ==============================================================================
+# Secretos, Credenciales y Configuración Local
+# (NUNCA versionar secretos, claves privadas ni certificados)
+# ==============================================================================
 .env
 *.env
+!.env.example
 config.local.*
 credenciales/
 certificados/
@@ -23,6 +54,39 @@ certificados/
 *.p12
 *.pfx
 
-# Editor
+# ==============================================================================
+# Logs y Archivos Temporales / Bases de Datos Locales
+# ==============================================================================
+logs/
+*.log
+*.sqlite3
+*.db
+*.tmp
+*.temp
+
+# ==============================================================================
+# Binarios e Instaladores de Windows
+# ==============================================================================
+empaquetado/redist/*.exe
+*.exe
+*.msi
+
+# ==============================================================================
+# Archivos del Sistema Operativo
+# ==============================================================================
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# ==============================================================================
+# Editores e IDEs
+# ==============================================================================
 .idea/
 .vscode/
+*.swp
+*.swo
+*~
