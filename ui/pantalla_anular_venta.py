@@ -38,6 +38,12 @@ from ui.contexto import (
     parsear_entero,
     parsear_uuid,
 )
+from ui.estilos import (
+    estilizar_boton,
+    estilizar_tabla,
+    estilizar_titulo_pantalla,
+    mostrar_mensaje_estado,
+)
 
 logger = logging.getLogger("indumentaria.ui.anular_venta")
 
@@ -65,9 +71,10 @@ class PantallaAnularVenta(QWidget):
 
     def _construir_interfaz(self) -> None:
         diseno = QVBoxLayout(self)
+        diseno.setSpacing(10)
 
         titulo = QLabel("Anular una venta")
-        titulo.setStyleSheet("font-size: 16px; font-weight: bold;")
+        estilizar_titulo_pantalla(titulo)
         diseno.addWidget(titulo)
 
         # Paso 2: Buscar venta
@@ -91,6 +98,7 @@ class PantallaAnularVenta(QWidget):
         self.campo_id_venta.returnPressed.connect(self.buscar_venta)
 
         self.boton_buscar = QPushButton("Buscar venta", grupo_busqueda)
+        estilizar_boton(self.boton_buscar, "primario")
         self.boton_buscar.clicked.connect(self.buscar_venta)
 
         fila_busq.addWidget(self.combo_tipo_comprobante)
@@ -106,7 +114,7 @@ class PantallaAnularVenta(QWidget):
         self.etiqueta_cabecera_venta = QLabel(
             "Ninguna venta seleccionada.", grupo_detalle
         )
-        self.etiqueta_cabecera_venta.setStyleSheet("font-weight: bold;")
+        self.etiqueta_cabecera_venta.setProperty("rol", "banner_totales")
         diseno_detalle.addWidget(self.etiqueta_cabecera_venta)
 
         self.tabla_items = QTableWidget(0, 5, grupo_detalle)
@@ -119,6 +127,7 @@ class PantallaAnularVenta(QWidget):
         self.tabla_items.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
+        estilizar_tabla(self.tabla_items)
         diseno_detalle.addWidget(self.tabla_items)
 
         self.etiqueta_pagos_venta = QLabel("Pagos: -", grupo_detalle)
@@ -136,6 +145,7 @@ class PantallaAnularVenta(QWidget):
             "Reintentar emision de Nota de Credito B",
             self.grupo_contingencia_nc,
         )
+        estilizar_boton(self.boton_reintentar_nc, "advertencia")
         self.boton_reintentar_nc.clicked.connect(self.confirmar_anulacion)
         fila_nc.addWidget(self.etiqueta_falla_nc, stretch=1)
         fila_nc.addWidget(self.boton_reintentar_nc)
@@ -147,14 +157,17 @@ class PantallaAnularVenta(QWidget):
         self.boton_confirmar_anulacion = QPushButton(
             "Confirmar anulacion de venta", self
         )
+        estilizar_boton(self.boton_confirmar_anulacion, "peligro")
         self.boton_confirmar_anulacion.clicked.connect(
             self.confirmar_anulacion
         )
         self.boton_cancelar = QPushButton("Cancelar / Limpiar", self)
+        estilizar_boton(self.boton_cancelar, "secundario")
         self.boton_cancelar.clicked.connect(self.limpiar_seleccion)
         self.boton_reimprimir_nc = QPushButton(
             "Reimprimir Nota de Credito B", self
         )
+        estilizar_boton(self.boton_reimprimir_nc, "secundario")
         self.boton_reimprimir_nc.clicked.connect(
             self.reimprimir_nota_credito_anulacion
         )
@@ -322,11 +335,9 @@ class PantallaAnularVenta(QWidget):
     def _mostrar_error(self, mensaje: str) -> None:
         self.ultimo_error = mensaje
         self.ultimo_mensaje = ""
-        self.etiqueta_estado.setStyleSheet("color: #b91c1c; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=True)
 
     def _mostrar_exito(self, mensaje: str) -> None:
         self.ultimo_error = ""
         self.ultimo_mensaje = mensaje
-        self.etiqueta_estado.setStyleSheet("color: #15803d; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=False)

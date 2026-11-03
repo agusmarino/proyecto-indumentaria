@@ -31,6 +31,12 @@ from ui.contexto import (
     normalizar_codigo_lector,
     parsear_entero,
 )
+from ui.estilos import (
+    estilizar_boton,
+    estilizar_tabla,
+    estilizar_titulo_pantalla,
+    mostrar_mensaje_estado,
+)
 
 logger = logging.getLogger("indumentaria.ui.ajustar_stock")
 
@@ -62,9 +68,10 @@ class PantallaAjustarStock(QWidget):
 
     def _construir_interfaz(self) -> None:
         diseno = QVBoxLayout(self)
+        diseno.setSpacing(10)
 
         titulo = QLabel("Ajustar stock y carga inicial")
-        titulo.setStyleSheet("font-size: 16px; font-weight: bold;")
+        estilizar_titulo_pantalla(titulo)
         diseno.addWidget(titulo)
 
         # Ajuste individual (Pasos 1 a 5)
@@ -83,6 +90,7 @@ class PantallaAjustarStock(QWidget):
         self.boton_buscar = QPushButton(
             "Consultar stock actual", grupo_individual
         )
+        estilizar_boton(self.boton_buscar, "primario")
         self.boton_buscar.clicked.connect(self.buscar_stock_producto)
         fila_codigo.addWidget(self.campo_codigo, stretch=1)
         fila_codigo.addWidget(self.boton_buscar)
@@ -90,7 +98,7 @@ class PantallaAjustarStock(QWidget):
         self.etiqueta_detalle_producto = QLabel(
             "Stock actual: -", grupo_individual
         )
-        self.etiqueta_detalle_producto.setStyleSheet("font-weight: bold;")
+        self.etiqueta_detalle_producto.setProperty("rol", "badge_saldo")
 
         self.campo_cantidad_nueva = QLineEdit(grupo_individual)
         self.campo_cantidad_nueva.setPlaceholderText(
@@ -110,6 +118,7 @@ class PantallaAjustarStock(QWidget):
         self.boton_confirmar_ajuste = QPushButton(
             "Confirmar ajuste de stock", grupo_individual
         )
+        estilizar_boton(self.boton_confirmar_ajuste, "exito")
         self.boton_confirmar_ajuste.clicked.connect(
             self.confirmar_ajuste_individual
         )
@@ -141,6 +150,7 @@ class PantallaAjustarStock(QWidget):
         self.campo_lote_motivo = QLineEdit(grupo_lote)
         self.campo_lote_motivo.setText("Carga inicial")
         self.boton_agregar_lote = QPushButton("Agregar a la lista", grupo_lote)
+        estilizar_boton(self.boton_agregar_lote, "primario")
         self.boton_agregar_lote.clicked.connect(
             self.agregar_item_carga_inicial
         )
@@ -161,16 +171,19 @@ class PantallaAjustarStock(QWidget):
         self.tabla_lote.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
+        estilizar_tabla(self.tabla_lote)
         diseno_lote.addWidget(self.tabla_lote)
 
         fila_acciones_lote = QHBoxLayout()
         self.boton_confirmar_lote = QPushButton(
             "Confirmar carga inicial del lote", grupo_lote
         )
+        estilizar_boton(self.boton_confirmar_lote, "exito")
         self.boton_confirmar_lote.clicked.connect(
             self.confirmar_carga_inicial_lote
         )
         self.boton_limpiar_lote = QPushButton("Vaciar lista", grupo_lote)
+        estilizar_boton(self.boton_limpiar_lote, "secundario")
         self.boton_limpiar_lote.clicked.connect(self.limpiar_lote)
         fila_acciones_lote.addStretch(1)
         fila_acciones_lote.addWidget(self.boton_confirmar_lote)
@@ -338,11 +351,9 @@ class PantallaAjustarStock(QWidget):
     def _mostrar_error(self, mensaje: str) -> None:
         self.ultimo_error = mensaje
         self.ultimo_mensaje = ""
-        self.etiqueta_estado.setStyleSheet("color: #b91c1c; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=True)
 
     def _mostrar_exito(self, mensaje: str) -> None:
         self.ultimo_error = ""
         self.ultimo_mensaje = mensaje
-        self.etiqueta_estado.setStyleSheet("color: #15803d; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=False)

@@ -53,6 +53,12 @@ from ui.contexto import (
     parsear_entero,
     parsear_uuid,
 )
+from ui.estilos import (
+    estilizar_boton,
+    estilizar_tabla,
+    estilizar_titulo_pantalla,
+    mostrar_mensaje_estado,
+)
 
 logger = logging.getLogger("indumentaria.ui.cambio")
 
@@ -83,9 +89,10 @@ class PantallaRealizarCambio(QWidget):
 
     def _construir_interfaz(self) -> None:
         diseno = QVBoxLayout(self)
+        diseno.setSpacing(10)
 
         titulo = QLabel("Realizar un cambio de mercaderia")
-        titulo.setStyleSheet("font-size: 16px; font-weight: bold;")
+        estilizar_titulo_pantalla(titulo)
         diseno.addWidget(titulo)
 
         # Paso 1 a 5: Buscar venta original y seleccionar prenda devuelta
@@ -118,6 +125,7 @@ class PantallaRealizarCambio(QWidget):
         self.boton_buscar_venta = QPushButton(
             "Buscar venta original", grupo_origen
         )
+        estilizar_boton(self.boton_buscar_venta, "primario")
         self.boton_buscar_venta.clicked.connect(self.buscar_venta_original)
 
         self.casilla_anterior_sistema = QCheckBox(
@@ -154,6 +162,7 @@ class PantallaRealizarCambio(QWidget):
             QHeaderView.ResizeMode.Stretch
         )
         self.tabla_items_origen.setMaximumHeight(110)
+        estilizar_tabla(self.tabla_items_origen)
         self.tabla_items_origen.itemSelectionChanged.connect(
             self._al_seleccionar_fila_origen
         )
@@ -177,6 +186,7 @@ class PantallaRealizarCambio(QWidget):
         self.boton_seleccionar_prenda = QPushButton(
             "Seleccionar prenda y calcular saldo", grupo_origen
         )
+        estilizar_boton(self.boton_seleccionar_prenda, "primario")
         self.boton_seleccionar_prenda.clicked.connect(
             self.seleccionar_prenda_a_devolver
         )
@@ -184,7 +194,7 @@ class PantallaRealizarCambio(QWidget):
         self.etiqueta_saldo_favor = QLabel(
             "Saldo a favor: $ 0.00", grupo_origen
         )
-        self.etiqueta_saldo_favor.setStyleSheet("font-weight: bold;")
+        self.etiqueta_saldo_favor.setProperty("rol", "badge_saldo")
 
         fila_prenda_devuelta.addWidget(
             QLabel("Prenda a devolver:", grupo_origen)
@@ -223,6 +233,7 @@ class PantallaRealizarCambio(QWidget):
         self.boton_agregar_nueva = QPushButton(
             "Agregar prenda nueva", grupo_nuevas
         )
+        estilizar_boton(self.boton_agregar_nueva, "exito")
         self.boton_agregar_nueva.clicked.connect(
             self.agregar_prenda_nueva_desde_campo
         )
@@ -252,6 +263,7 @@ class PantallaRealizarCambio(QWidget):
             QHeaderView.ResizeMode.Stretch
         )
         self.tabla_items_nuevos.setMaximumHeight(120)
+        estilizar_tabla(self.tabla_items_nuevos)
         diseno_nuevas.addWidget(self.tabla_items_nuevos)
         diseno.addWidget(grupo_nuevas)
 
@@ -305,12 +317,14 @@ class PantallaRealizarCambio(QWidget):
         self.boton_agregar_pago_cambio = QPushButton(
             "Agregar pago", grupo_pagos_cambio
         )
+        estilizar_boton(self.boton_agregar_pago_cambio, "exito")
         self.boton_agregar_pago_cambio.clicked.connect(
             self.agregar_pago_diferencia
         )
         self.boton_limpiar_pagos_cambio = QPushButton(
             "Limpiar pagos", grupo_pagos_cambio
         )
+        estilizar_boton(self.boton_limpiar_pagos_cambio, "secundario")
         self.boton_limpiar_pagos_cambio.clicked.connect(
             self.limpiar_pagos_diferencia
         )
@@ -332,6 +346,7 @@ class PantallaRealizarCambio(QWidget):
             QHeaderView.ResizeMode.Stretch
         )
         self.tabla_pagos_cambio.setMaximumHeight(90)
+        estilizar_tabla(self.tabla_pagos_cambio)
         diseno_pagos.addWidget(self.tabla_pagos_cambio)
         fila_pago_comp.addWidget(grupo_pagos_cambio, stretch=1)
 
@@ -349,6 +364,7 @@ class PantallaRealizarCambio(QWidget):
         self.boton_reintentar_cambio_arca = QPushButton(
             "Reintentar emision en ARCA", self.grupo_contingencia_arca_cambio
         )
+        estilizar_boton(self.boton_reintentar_cambio_arca, "advertencia")
         self.boton_reintentar_cambio_arca.clicked.connect(
             self.reintentar_confirmacion_cambio
         )
@@ -356,6 +372,7 @@ class PantallaRealizarCambio(QWidget):
             "Emitir Ticket no fiscal para nueva venta",
             self.grupo_contingencia_arca_cambio,
         )
+        estilizar_boton(self.boton_ticket_nueva_venta_cambio, "secundario")
         self.boton_ticket_nueva_venta_cambio.clicked.connect(
             self.confirmar_cambio_con_ticket_no_fiscal
         )
@@ -371,18 +388,19 @@ class PantallaRealizarCambio(QWidget):
             "Total nuevo: $ 0.00 | Saldo a favor: $ 0.00 | Diferencia a pagar: $ 0.00 | Pendiente: $ 0.00",
             self,
         )
-        self.etiqueta_resumen_cambio.setStyleSheet(
-            "font-size: 13px; font-weight: bold;"
-        )
+        self.etiqueta_resumen_cambio.setProperty("rol", "banner_totales")
         self.boton_confirmar_cambio = QPushButton(
             "Confirmar cambio", self
         )
+        estilizar_boton(self.boton_confirmar_cambio, "exito")
         self.boton_confirmar_cambio.clicked.connect(self.confirmar_cambio_actual)
         self.boton_cancelar_cambio = QPushButton("Cancelar cambio", self)
+        estilizar_boton(self.boton_cancelar_cambio, "peligro")
         self.boton_cancelar_cambio.clicked.connect(self.cancelar_cambio_actual)
         self.boton_reimprimir_cambio = QPushButton(
             "Reimprimir comprobante", self
         )
+        estilizar_boton(self.boton_reimprimir_cambio, "secundario")
         self.boton_reimprimir_cambio.clicked.connect(
             self.reimprimir_ultimo_comprobante_cambio
         )
@@ -937,11 +955,9 @@ class PantallaRealizarCambio(QWidget):
     def _mostrar_error(self, mensaje: str) -> None:
         self.ultimo_error = mensaje
         self.ultimo_mensaje = ""
-        self.etiqueta_estado.setStyleSheet("color: #b91c1c; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=True)
 
     def _mostrar_exito(self, mensaje: str) -> None:
         self.ultimo_error = ""
         self.ultimo_mensaje = mensaje
-        self.etiqueta_estado.setStyleSheet("color: #15803d; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=False)

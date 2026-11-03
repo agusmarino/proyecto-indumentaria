@@ -22,6 +22,12 @@ from logica.usuarios import (
     GestionUsuarios,
     RolUsuario,
 )
+from ui.estilos import (
+    aplicar_tema_aplicacion,
+    estilizar_boton,
+    estilizar_titulo_pantalla,
+    mostrar_mensaje_estado,
+)
 
 logger = logging.getLogger("indumentaria.ui.autenticacion")
 
@@ -42,15 +48,18 @@ class DialogoInicioSesion(QDialog):
         self.ultimo_error: str = ""
         self.ultimo_mensaje: str = ""
 
+        aplicar_tema_aplicacion(self)
         self.setWindowTitle("Iniciar sesion - Sistema de Indumentaria")
-        self.setMinimumWidth(420)
+        self.setMinimumWidth(460)
         self._construir_interfaz()
 
     def _construir_interfaz(self) -> None:
         diseno_principal = QVBoxLayout(self)
+        diseno_principal.setContentsMargins(20, 18, 20, 18)
+        diseno_principal.setSpacing(12)
 
         titulo = QLabel("Acceso al Sistema de Gestion")
-        titulo.setStyleSheet("font-size: 16px; font-weight: bold;")
+        estilizar_titulo_pantalla(titulo)
         diseno_principal.addWidget(titulo)
 
         self.pestanas = QTabWidget(self)
@@ -86,9 +95,12 @@ class DialogoInicioSesion(QDialog):
         diseno.addWidget(grupo)
 
         fila_botones = QHBoxLayout()
+        fila_botones.setSpacing(10)
         self.boton_ingresar = QPushButton("Iniciar sesion", contenedor)
+        estilizar_boton(self.boton_ingresar, "primario")
         self.boton_ingresar.clicked.connect(self.iniciar_sesion)
         self.boton_cancelar = QPushButton("Salir", contenedor)
+        estilizar_boton(self.boton_cancelar, "secundario")
         self.boton_cancelar.clicked.connect(self.reject)
         fila_botones.addWidget(self.boton_ingresar)
         fila_botones.addWidget(self.boton_cancelar)
@@ -127,6 +139,7 @@ class DialogoInicioSesion(QDialog):
             "Crear primer Administrador e ingresar",
             contenedor,
         )
+        estilizar_boton(self.boton_crear_primer_admin, "exito")
         self.boton_crear_primer_admin.clicked.connect(
             self.registrar_primer_administrador
         )
@@ -137,14 +150,12 @@ class DialogoInicioSesion(QDialog):
     def _mostrar_error(self, mensaje: str) -> None:
         self.ultimo_error = mensaje
         self.ultimo_mensaje = ""
-        self.etiqueta_estado.setStyleSheet("color: #b91c1c; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=True)
 
     def _mostrar_exito(self, mensaje: str) -> None:
         self.ultimo_error = ""
         self.ultimo_mensaje = mensaje
-        self.etiqueta_estado.setStyleSheet("color: #15803d; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=False)
 
     def iniciar_sesion(self) -> DatosUsuario | None:
         """Autentica al usuario delegando en GestionUsuarios.autenticar."""

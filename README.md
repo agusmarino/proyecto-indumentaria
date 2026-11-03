@@ -1,49 +1,562 @@
-# Sistema de gestión para tienda de indumentaria
+# Sistema de Gestión para Tienda de Indumentaria
 
-Aplicación de escritorio (Python, PySide6 y PostgreSQL) para el control de stock, las ventas, la caja y la facturación con ARCA de una tienda minorista de indumentaria.
+[![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/)
+[![UI](https://img.shields.io/badge/GUI-PySide6%20(Qt6)-green.svg)](https://doc.qt.io/qtforpython-6/)
+[![Database](https://img.shields.io/badge/Database-PostgreSQL%2016-336791.svg)](https://www.postgresql.org/)
+[![ORM](https://img.shields.io/badge/ORM-SQLAlchemy%202.0%20%7C%20Alembic-red.svg)](https://www.sqlalchemy.org/)
+[![AFIP/ARCA](https://img.shields.io/badge/Facturaci%C3%B3n-ARCA%20Homologaci%C3%B3n-purple.svg)](https://www.afip.gob.ar/)
+[![Packaging](https://img.shields.io/badge/Windows-PyInstaller%20%2B%20Inno%20Setup-0078D6.svg)](https://jrsoftware.org/isinfo.php)
 
-## Estructura de este repositorio
+Aplicación de escritorio integral diseñada para puntos de venta (POS), control de stock por talle, administración de caja, facturación electrónica con **ARCA** (ex-AFIP), cambios de mercadería, anulación de ventas, promociones con cuotas e informes analíticos para tiendas minoristas de indumentaria.
+
+El sistema está optimizado para funcionar en **Windows 10** en el local comercial (como ejecutable `.exe` independiente que incluye el intérprete y puede instalar automáticamente PostgreSQL local), garantizando continuidad operativa mediante arquitectura de **doble persistencia** y tolerancia a caídas de conectividad.
+
+---
+
+## Tabla de Contenidos
+
+1. [Descripción y Alcance](#descripción-y-alcance)
+2. [Características Principales](#características-principales)
+3. [Arquitectura del Sistema](#arquitectura-del-sistema)
+4. [Reglas de Negocio Clave](#reglas-de-negocio-clave)
+5. [Estructura del Repositorio](#estructura-del-repositorio)
+6. [Instructivo de Instalación y Puesta en Marcha](#instructivo-de-instalación-y-puesta-en-marcha)
+   - [Opción A: Instalación en Windows 10 para Usuario Final (Producción)](#opción-a-instalación-en-windows-10-para-usuario-final-producción)
+   - [Opción B: Instalación para Desarrolladores (Windows, Linux, macOS)](#opción-b-instalación-para-desarrolladores-windows-linux-macos)
+   - [Opción C: Construcción del Ejecutable e Instalador (Build)](#opción-c-construcción-del-ejecutable-e-instalador-build)
+   - [Opción D: Despliegue Rápido con Docker y Docker Compose (Multiplataforma)](#opción-d-despliegue-rápido-con-docker-y-docker-compose-multiplataforma)
+7. [Referencia de Configuración (.env)](#referencia-de-configuración-env)
+8. [Uso del Sistema y Comandos CLI](#uso-del-sistema-y-comandos-cli)
+9. [Integración Fiscal con ARCA (Homologación)](#integración-fiscal-con-arca-homologación)
+10. [Hardware y Periféricos](#hardware-y-periféricos)
+11. [Ejecución de Pruebas Automatizadas](#ejecución-de-pruebas-automatizadas)
+12. [Documentación Complementaria](#documentación-complementaria)
+
+---
+
+## Descripción y Alcance
+
+Este software resuelve de extremo a extremo las necesidades de gestión operativa y comercial de un local de indumentaria:
+- **Punto de Venta (POS)** ágil mediante lector de códigos de barras USB o teclado.
+- **Stock exacto por variante** (cada código identifica de forma unívoca un artículo y un talle específico).
+- **Emisión de comprobantes**: Factura B electrónica autorizada con CAE ante ARCA (consumidor final) y Ticket No Fiscal.
+- **Gestión estricta de cambios**: políticas comerciales automáticas, notas de crédito fiscales y actualización inmediata de existencias.
+- **Doble esquema de base de datos**: operación puramente local o sincronizada en la nube (PostgreSQL / Supabase) con respaldo local continuo y cola de reintentos diferida (`cola_sincronizacion`).
+- **Control de accesos y seguridad**: roles de usuario (`Administrador` y `Vendedor`) con validación tanto en la interfaz gráfica como en las capas lógicas del sistema.
+
+---
+
+## Características Principales
+
+### 1. Ventas y Cobros Múltiples (CU 6.1)
+- Carga de artículos por lector de barras (interceptor HID transparente) o ingreso manual.
+- Pagos combinados: Efectivo, Débito, Crédito, QR / Transferencia electrónica y Crédito en Cuotas.
+- Edición de precio unitario o descuentos porcentuales por ítem en la venta sin alterar los precios del catálogo maestro.
+- Selección de comprobante: **Factura B** o **Ticket No Fiscal**.
+- Manejo de contingencias ARCA: si los servidores fiscales no responden durante la venta, el sistema permite reintentar la comunicación, emitir ticket no fiscal de contingencia o cancelar la transacción sin inconsistencias.
+
+### 2. Cambios de Mercadería (CU 6.2)
+- El saldo a favor otorgado corresponde al **precio actual de lista** de la prenda devuelta (protegiendo el poder de compra del cliente ante inflación).
+- El saldo debe utilizarse en el acto en prendas de igual o mayor valor; no se permite devolución de efectivo ni saldos a favor pendientes.
+- Si la venta de origen fue emitida con Factura B, se genera automáticamente una **Nota de Crédito B** electrónica por el valor original facturado de la prenda devuelta.
+- Reingreso de stock (+1) de la prenda entregada y descuento de la nueva prenda llevada.
+- Registro antifraude para impedir un segundo cambio sobre prendas previamente cambiadas.
+
+### 3. Anulación de Ventas (CU 6.10)
+- Exclusivo para el rol `Administrador` y con jornada de caja abierta.
+- Reintegro inteligente de stock (omite reponer artículos que ya hayan sido devueltos en cambios previos).
+- Si la venta poseía Factura B, emite la Nota de Crédito B global correspondiente ante ARCA.
+- El monto se deduce de la jornada de caja activa sin egreso físico de efectivo.
+
+### 4. Gestión de Caja y Arqueo (CU 6.3 y 6.4)
+- Apertura de jornada con o sin fondo inicial de cambio.
+- Bloqueo preventivo de cierre si hay operaciones de cobro o cambio en curso.
+- Cierre y arqueo ciego o guiado por medio de pago (Efectivo, Débito, Crédito, QR).
+- Detección y registro automático de diferencias (sobrantes y faltantes) con resumen para impresión.
+
+### 5. Catálogo e Importación Masiva (CU 6.5, 6.6 y 6.7)
+- Artículos con descripción, código único, talle, precio y estado (activo/inactivo).
+- **Procesador de colecciones independiente**: lee catálogos de proveedores en archivos de **ancho fijo** (`.txt`) y valores separados por comas o punto y coma (`.csv`).
+- Validación línea por línea con informe granular de inconsistencias sintácticas o de negocio.
+- Desactivación lógica: los artículos nunca se eliminan físicamente de la base de datos para preservar el historial contable; desactivar un producto fija automáticamente su stock en 0.
+
+### 6. Control de Stock y Recepción (CU 6.8 y 6.9)
+- Ajustes manuales auditables (rotura, pérdida, ajuste por conteo de inventario o carga inicial).
+- Recepción de mercadería con registro de remito o boleta de proveedor, previniendo duplicación de comprobantes de ingreso.
+- Alta y reactivación de productos "al vuelo" durante la recepción de mercadería.
+
+### 7. Promociones y Planes en Cuotas (CU 6.11 y 6.14)
+- Planes de pago con tarjeta en **2, 3, 4 y 6 cuotas**.
+- Recargos e intereses configurables por plan y rango de vigencia de fechas.
+- Conservación histórica: la modificación o desactivación de una promoción no altera las ventas o cálculos previos.
+
+### 8. Informes Gerenciales (CU 6.12)
+- Consultas exclusivas para `Administrador`.
+- Reporte diario de la jornada activa o jornadas cerradas.
+- Reporte semanal consolidado (lunes a domingo).
+- Reporte mensual con métricas globales, desglose de ventas por medio de pago, volumen de cambios y notas de crédito emitidas.
+
+---
+
+## Arquitectura del Sistema
+
+El software sigue los principios de diseño de **Clean Architecture** y puertos/adaptadores, formalizados en `docs/modelado-uml.md`:
 
 ```text
-.agent/
-  rules/proyecto.md          Reglas que Antigravity lee en cada sesión
-  workflows/etapa-XX-*.md    Un prompt guardado por etapa (comandos con barra)
-docs/
-  casos-de-uso.md            Casos de uso en formato Fully Dressed (Cockburn)
-  modelado-uml.md            Componentes, interfaces y despliegue (UML 2.5.1)
-  diagramas/                 Diagramas en PNG y SVG
-.gitignore                   Excluye secretos, certificados y archivos locales
+                             ┌───────────────────────────────────────┐
+                             │       Interfaz de Usuario (ui)        │
+                             │  (PySide6 / Qt6 - Widgets de Windows) │
+                             └───────────────────┬───────────────────┘
+                                                 │ Usa protocolos de Lógica
+                                                 ▼
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                   Lógica de Negocio (logica)                                           │
+│  ┌───────────────┐  ┌────────────┐  ┌───────────┐  ┌───────────┐  ┌───────────────┐  ┌──────────────┐  │
+│  │   Usuarios    │  │  Catálogo  │  │   Stock   │  │   Ventas  │  │     Caja      │  │   Informes   │  │
+│  └───────────────┘  └──────┬─────┘  └─────▲─────┘  └─────┬─────┘  └───────────────┘  └──────────────┘  │
+└────────────────────────────┼──────────────┼──────────────┼─────────────────────────────────────────────┘
+                             │              │              │
+              ┌──────────────┴───┐          │              ├──────────────────────┐
+              ▼                  │          │              ▼                      ▼
+┌───────────────────────────┐    │          │    ┌───────────────────┐  ┌────────────────────┐
+│ Importación de Archivos   │    │          │    │ Integración ARCA  │  │ Impresión Térmica  │
+│ (.csv y Ancho Fijo .txt)  │    │          │    │ (WSAA + WSFEv1)   │  │ (python-escpos USB)│
+└───────────────────────────┘    │          │    └─────────┬─────────┘  └────────────────────┘
+                                 │          │              │
+                                 │          │              │ SOAP / HTTPS
+                                 │          │              ▼
+                                 │          │    ┌───────────────────┐
+                                 │          │    │ Servidores ARCA   │
+                                 │          │    │  (Homologación)   │
+                                 │          │    └───────────────────┘
+                                 ▼          ▼
+                             ┌───────────────────────────────────────┐
+                             │       Acceso a Datos (acceso_datos)   │
+                             │   (SQLAlchemy 2.0 / Alembic / psycopg)│
+                             └───────────────────┬───────────────────┘
+                                                 │
+                        ┌────────────────────────┴────────────────────────┐
+                        ▼                                                 ▼
+            ┌───────────────────────┐                         ┌───────────────────────┐
+            │   PostgreSQL Local    │                         │  PostgreSQL Nube      │
+            │   (PC del Local)      │◄─────── Doble ──────────┤  (Supabase DB)        │
+            │                       │        Escritura        │                       │
+            └───────────────────────┘                         └───────────────────────┘
 ```
 
-## Cómo usarlo con Antigravity
+### Contratos e Interfaces (`typing.Protocol`)
+Cada subsistema está aislado tras interfaces formales verificables en tiempo de ejecución (`@runtime_checkable`):
+- `GestionUsuarios`, `GestionCatalogo`, `GestionStock`, `GestionVentas`, `GestionCaja`, `ConsultaInformes`.
+- `Persistencia`, `BaseDeDatosLocal`, `BaseDeDatosNube`.
+- `EmisionComprobantes`, `ServiciosWebARCA`.
+- `AnalisisArchivos`, `Impresion`.
 
-1. Abrí esta carpeta como proyecto en Antigravity. Las reglas de `.agent/rules/` se aplican solas.
-2. Resolvé las decisiones abiertas que figuran al final de `.agent/rules/proyecto.md` o dejá que el agente te pregunte.
-3. Ejecutá las etapas en orden, una por vez, escribiendo el comando del workflow en el chat. Por ejemplo: `/etapa-01-esqueleto`.
-4. Usá Planning Mode. Revisá y comentá el plan de implementación antes de aprobarlo.
-5. Al terminar cada etapa, revisá el código, corré las pruebas y, si el diseño cambió, actualizá `docs/modelado-uml.md`.
+### Estrategia de Persistencia Híbrida (Doble Escritura)
+- **Modo `local`**: Lecturas y escrituras se efectúan contra el motor PostgreSQL local.
+- **Modo `nube`**: Las lecturas prioritarias se hacen en la base en la nube (Supabase). Todas las operaciones de escritura se ejecutan de forma concurrente en ambas bases. Si la conexión a la nube falla, la operación se confirma en la base local y se encola en `cola_sincronizacion` para replicarse cuando se restablezca el enlace.
 
-## Orden de las etapas
+---
 
-| Etapa | Contenido |
-| --- | --- |
-| 01 | Esqueleto del proyecto |
-| 02 | Acceso a datos con PostgreSQL y doble escritura |
-| 03 | Usuarios, roles y permisos |
-| 04 | Catálogo e Importación de archivos |
-| 05 | Stock: ajustes y recepción de mercadería |
-| 06 | Caja: apertura, cierre y arqueo |
-| 07 | Ventas sin ARCA (ticket no fiscal y pagos múltiples) |
-| 08 | Integración con ARCA en homologación |
-| 09 | Cambios de mercadería y anulaciones |
-| 10 | Informes de ventas |
-| 11 | Pantallas de la interfaz con PySide6 |
-| 12 | Impresión térmica y lector de códigos |
-| 13 | Empaquetado en `.exe` con instalador que incluye PostgreSQL |
-| 14 | Promociones y ventas en cuotas (fuera del MVP) |
+## Reglas de Negocio Clave
 
-## Antes de empezar
+1. **Unicidad de Código y Talle**: El código de barras identifica de forma única la combinación producto-talle. El stock se gestiona a nivel de código.
+2. **Prohibición de Venta sin Stock**: No es posible concretar una venta si la cantidad solicitada excede el stock disponible (stock $\le 0$).
+3. **Soft-Delete (Desactivación)**: Ni los productos ni los usuarios se borran de la base de datos. Se marcan como inactivos. Al desactivar un producto, su stock pasa inmediatamente a 0.
+4. **Comprobantes y Régimen Fiscal**: El comercio opera como Responsable Inscripto emitiendo Factura B a consumidor final o Ticket No Fiscal. Los montos que superen el tope legal sin identificar (`ARCA_MONTO_TOPE_SIN_IDENTIFICAR`) exigen DNI o CUIT del comprador.
+5. **Políticas de Cambio**:
+   - Saldo a favor = precio de lista del producto al momento del cambio.
+   - Debe utilizarse en su totalidad en una nueva compra en el mismo acto.
+   - No se entrega dinero en efectivo ni se genera saldo deudor a favor del cliente.
+   - Si la venta original tenía Factura B, se emite Nota de Crédito B por el valor histórico facturado de esa prenda devuelta.
+6. **Políticas de Anulación**: Operación restringida exclusivamente a Administradores con la jornada de caja abierta. Se restituye el stock (omitiendo ítems devueltos en cambios) y se impacta como importe negativo en la caja. No se devuelven fondos en efectivo.
+7. **Matriz de Permisos por Rol**:
+   - `Vendedor`: Acceso a Ventas, Consultas de stock/precios, Cambios de mercadería, Apertura y Cierre de su propia caja.
+   - `Administrador`: Acceso irrestricto a todas las pantallas, más Catálogo, Ajustes de Stock, Recepción de Remitos, Importación masiva, Anulaciones, Promociones, Gestión de Usuarios e Informes analíticos.
 
-- La parte fiscal (facturas y notas de crédito) se valida en el entorno de homologación de ARCA y con tu contador. No emitas comprobantes reales durante el desarrollo.
-- Nunca subas al repositorio claves, certificados ni credenciales de ARCA o Supabase.
-- Los límites de uso de Antigravity miden el trabajo del agente y pueden cambiar: conviene una etapa por vez y empezar las pesadas (como ARCA) con la cuota recién renovada.
+---
+
+## Estructura del Repositorio
+
+```text
+.
+├── acceso_datos/                   # Capa de persistencia, ORM y migraciones
+│   ├── migraciones/                # Entorno y versiones de Alembic (0001_esquema_inicial.py)
+│   ├── modelos.py                  # Modelos relacionales SQLAlchemy (14 tablas con CHECKs)
+│   ├── motor.py                    # Motores de base de datos local y nube
+│   ├── persistencia.py             # ServicioPersistencia (doble escritura y sincronización)
+│   └── protocolo.py                # Protocolos BaseDeDatosLocal, BaseDeDatosNube, Persistencia
+├── configuracion/                  # Lectura de variables de entorno y parámetros
+│   ├── ajustes.py                  # Dataclass Configuracion, parsing USB, resolución de rutas
+│   └── registro.py                 # Configuración de logs rotativos y consola
+├── docs/                           # Documentación técnica y de negocio
+│   ├── casos-de-uso.md             # Casos de uso Fully Dressed (Cockburn)
+│   ├── modelado-uml.md             # Especificación UML 2.5.1 (Componentes y Despliegue)
+│   ├── guia-empaquetado-instalacion-win10.md # Guía operativa para Windows 10
+│   ├── prueba-manual-arca-homologacion.md    # Procedimiento de prueba real contra ARCA
+│   └── diagramas/                  # Diagramas de arquitectura en SVG y PNG
+├── empaquetado/                    # Herramientas de empaquetado e instalación
+│   ├── construir_exe.ps1           # Script PowerShell para compilar dist\SistemaIndumentaria\
+│   ├── construir_instalador.ps1    # Script PowerShell para compilar con Inno Setup
+│   ├── instalador.iss              # Script fuente de Inno Setup 6
+│   ├── verificar_instalacion_win10.ps1 # Script de verificación post-instalación
+│   └── redist/                     # Ubicación del instalador de PostgreSQL 16 para Windows
+├── importacion/                    # Procesador independiente de archivos de proveedores
+│   ├── analizador.py               # Parser de archivos de ancho fijo (.txt) y CSV (.csv)
+│   ├── errores.py                  # Excepciones y detalle de errores de línea
+│   └── protocolo.py                # Protocolo AnalisisArchivos
+├── integracion_arca/               # Cliente fiscal SOAP para ARCA (AFIP)
+│   ├── cliente_ws.py               # Cliente SOAP WSAA (firma CMS) y WSFEv1 (CAE)
+│   ├── servicio.py                 # ServicioEmisionComprobantes y SimuladorServiciosWebARCA
+│   └── protocolo.py                # Protocolos EmisionComprobantes y ServiciosWebARCA
+├── logica/                         # Capa de Lógica de Negocio pura
+│   ├── caja/                       # Apertura, cierre y arqueo de caja
+│   ├── catalogo/                   # Catálogo de prendas, precios y desactivación
+│   ├── informes/                   # Consultas de reportes por jornada, semana y mes
+│   ├── stock/                      # Ajustes manuales y recepción de mercadería
+│   ├── usuarios/                   # Usuarios, roles, hash con sal (PBKDF2)
+│   └── ventas/                     # Ventas, cambios, anulaciones, impresión y promociones
+├── ui/                             # Interfaz gráfica con PySide6 (Qt6)
+│   ├── autenticacion.py            # Diálogo de Login y creación del Primer Administrador
+│   ├── contexto.py                 # Contexto de servicios inyectado a las pantallas
+│   ├── pantalla_abrir_caja.py      # Pantalla de apertura de caja
+│   ├── pantalla_ajustar_stock.py   # Pantalla de ajustes manuales de stock
+│   ├── pantalla_anular_venta.py    # Pantalla de anulación de comprobantes
+│   ├── pantalla_cambio.py          # Pantalla de gestión de cambios de mercadería
+│   ├── pantalla_cerrar_caja.py     # Pantalla de cierre y arqueo
+│   ├── pantalla_consulta_catalogo.py # Consulta ágil de productos, talles y precios
+│   ├── pantalla_gestionar_productos.py # Alta y edición de productos del catálogo
+│   ├── pantalla_gestionar_promociones.py # Planes de cuotas con tarjetas
+│   ├── pantalla_gestionar_usuarios.py # Gestión de vendedores y administradores
+│   ├── pantalla_importar_coleccion.py # Asistente de importación de colecciones
+│   ├── pantalla_informes.py        # Visualización de reportes gerenciales
+│   ├── pantalla_recepcion_mercaderia.py # Recepción de pedidos y remitos
+│   ├── pantalla_venta.py           # Pantalla principal de ventas (POS)
+│   └── ventana_principal.py        # Ventana principal con barra de navegación lateral
+├── tests/                          # Suite integral de pruebas con pytest (92 tests)
+├── .env.example                    # Plantilla de variables de entorno
+├── main.py                         # Punto de entrada CLI y lanzador de la interfaz gráfica
+├── pyproject.toml                  # Metadatos del proyecto y dependencias Python
+└── sistema_indumentaria.spec       # Especificación de PyInstaller (--onedir)
+```
+
+---
+
+## Instructivo de Instalación y Puesta en Marcha
+
+### Opción A: Instalación en Windows 10 para Usuario Final (Producción)
+
+Esta opción es la recomendada para la PC del local comercial. No requiere tener Python ni herramientas de desarrollo previamente instaladas.
+
+#### 1. Requisitos del Sistema
+- PC o notebook con **Windows 10** o superior (64 bits).
+- 4 GB de memoria RAM mínimo.
+- 1 GB de espacio libre en disco.
+- Permisos de Administrador en el equipo.
+
+#### 2. Proceso de Instalación
+1. Descargue y ejecute como Administrador el instalador:
+   ```text
+   InstaladorSistemaIndumentaria.exe
+   ```
+2. El asistente de **Inno Setup** guiará la instalación:
+   - Seleccione la carpeta de destino (por defecto: `C:\Program Files\SistemaIndumentaria`).
+   - El asistente solicitará los parámetros de la base de datos local:
+     - **Puerto**: `5432` (por defecto).
+     - **Nombre de base de datos**: `indumentaria_local` (por defecto).
+     - **Clave de superusuario**: ingrese una clave segura (mínimo 8 caracteres).
+3. **¿Qué realiza el instalador automáticamente?**
+   - Instala la aplicación autocontenida con todas sus librerías.
+   - Detecta si existe PostgreSQL en el sistema; si no está presente, instala silenciosamente **PostgreSQL 16**.
+   - Crea la estructura de directorios en `%ProgramData%\SistemaIndumentaria\` con subcarpetas `logs\` y `certificados\`.
+   - Genera el archivo `%ProgramData%\SistemaIndumentaria\.env` con las credenciales ingresadas.
+   - Ejecuta automáticamente el comando de aprovisionamiento:
+     ```cmd
+     "C:\Program Files\SistemaIndumentaria\SistemaIndumentaria.exe" --env "C:\ProgramData\SistemaIndumentaria\.env" --inicializar-bd
+     ```
+     creando la base de datos y aplicando todas las migraciones de Alembic.
+   - Agrega accesos directos en el Menú Inicio y en el Escritorio.
+
+#### 3. Primer Inicio y Alta del Administrador Raíz
+1. Inicie la aplicación desde el acceso directo **Sistema de Gestión - Tienda de Indumentaria**.
+2. Al detectar que la base de datos está vacía, el sistema abrirá automáticamente la pestaña **"Primer Administrador"**.
+3. Complete los datos iniciales:
+   - Nombre completo.
+   - Identificador de acceso (usuario).
+   - Contraseña.
+4. Una vez creado el primer administrador, inicie sesión con estas credenciales.
+
+#### 4. Verificación de la Instalación
+Para verificar que todos los servicios y conexiones estén en orden, abra una consola de PowerShell y ejecute:
+```powershell
+powershell -ExecutionPolicy Bypass -File ".\empaquetado\verificar_instalacion_win10.ps1"
+```
+El script validará la existencia del ejecutable, los archivos en `%ProgramData%`, el estado del servicio PostgreSQL de Windows y la integridad de las tablas.
+
+---
+
+### Opción B: Instalación para Desarrolladores (Windows, Linux, macOS)
+
+Para colaborar en el proyecto, correr pruebas o depurar funcionalidades:
+
+#### 1. Requisitos Previos
+- **Python 3.12** instalado (`python --version` $\ge$ 3.12).
+- **PostgreSQL 16** instalado y en ejecución en `localhost:5432` (o accesible vía red/Docker).
+- **Git**.
+
+#### 2. Paso a Paso
+
+1. **Clonar el repositorio**:
+   ```bash
+   git clone <URL_DEL_REPOSITORIO>
+   cd proyecto-indumentaria
+   ```
+
+2. **Crear y activar el entorno virtual**:
+   - En Linux / macOS:
+     ```bash
+     python3.12 -m venv .venv
+     source .venv/bin/activate
+     ```
+   - En Windows (PowerShell):
+     ```powershell
+     python -m venv .venv
+     .\.venv\Scripts\Activate.ps1
+     ```
+
+3. **Instalar dependencias (modo editable con extras de desarrollo)**:
+   ```bash
+   pip install --upgrade pip
+   pip install -e ".[dev]"
+   ```
+
+4. **Configurar el archivo de variables de entorno (`.env`)**:
+   Copie el archivo de ejemplo:
+   ```bash
+   cp .env.example .env
+   ```
+   Edite el archivo `.env` configurando la URL de su PostgreSQL local. Por ejemplo:
+   ```dotenv
+   MODO_BD=local
+   URL_BD_LOCAL=postgresql+psycopg://postgres:tu_clave@localhost:5432/indumentaria_local
+   NIVEL_LOG=DEBUG
+   ```
+
+5. **Crear la base de datos y aplicar las migraciones**:
+   El sistema incluye un comando CLI que se conecta a PostgreSQL, crea la base de datos si no existe y aplica todas las versiones de Alembic:
+   ```bash
+   python main.py --inicializar-bd
+   ```
+
+6. **Verificar el estado del entorno**:
+   ```bash
+   python main.py --verificar-entorno
+   ```
+   Debe arrojar: `Verificacion de entorno exitosa (modo_bd=local, tablas=14).`
+
+7. **Iniciar la aplicación gráfica**:
+   ```bash
+   python main.py
+   ```
+   En el primer arranque, diríjase a la pestaña **Primer Administrador** en el diálogo de login para crear la cuenta inicial.
+
+---
+
+### Opción C: Construcción del Ejecutable e Instalador (Build)
+
+La compilación del instalador final para Windows se realiza desde una máquina con Windows 10/11:
+
+#### Prerrequisitos de Compilación:
+1. Python 3.12 (64 bits) configurado en el `PATH`.
+2. **Inno Setup 6** instalado (por defecto en `C:\Program Files (x86)\Inno Setup 6\ISCC.exe`).
+3. Descargar el instalador oficial de PostgreSQL 16 para Windows (EnterpriseDB) y copiarlo en:
+   ```text
+   empaquetado\redist\postgresql-16-windows-x64.exe
+   ```
+
+#### Comandos de Construcción (PowerShell):
+```powershell
+# 1. Compilar únicamente la carpeta con el ejecutable (--onedir en dist\SistemaIndumentaria\)
+.\empaquetado\construir_exe.ps1
+
+# 2. Compilar el ejecutable y generar el instalador final (dist\InstaladorSistemaIndumentaria.exe)
+.\empaquetado\construir_instalador.ps1
+```
+
+---
+
+### Opción D: Despliegue Rápido con Docker y Docker Compose (Multiplataforma)
+
+Permite ejecutar todo el ecosistema (PostgreSQL 16 + la aplicación de escritorio PySide6 accesible directamente desde tu navegador web mediante noVNC) en **macOS, Linux o Windows** sin instalar Python ni PostgreSQL en la máquina anfitriona.
+
+#### 1. Iniciar toda la plataforma con un solo comando
+
+```bash
+docker compose up --build
+```
+
+Al levantar los contenedores:
+1. El contenedor `db` inicia **PostgreSQL 16**, crea automáticamente la base de datos `indumentaria_local` y las bases de prueba (`indumentaria_test_local` e `indumentaria_test_nube`).
+2. El contenedor `app` espera la disponibilidad de la base de datos, ejecuta automáticamente las migraciones de **Alembic** (`python main.py --inicializar-bd`), inicia un servidor X virtual (`Xvfb`), un gestor de ventanas ligero (`fluxbox`) y la pasarela web **noVNC**.
+3. **Acceso a la interfaz gráfica**: Abrí tu navegador web e ingresá a:
+   ```text
+   http://localhost:8080
+   ```
+   Verás la aplicación de escritorio completa de **Sistema de Gestión de Indumentaria** lista para usar, con soporte para clics, teclado y diálogos modales.
+
+#### 2. Operaciones útiles con Docker
+
+- **Ejecutar en segundo plano (daemon)**:
+  ```bash
+  docker compose up -d
+  ```
+
+- **Ver los registros en tiempo real**:
+  ```bash
+  docker compose logs -f app
+  ```
+
+- **Detener los servicios**:
+  ```bash
+  docker compose down
+  ```
+
+- **Ejecutar la suite completa de pruebas automatizadas dentro de Docker**:
+  ```bash
+  docker compose run --rm tests
+  ```
+
+- **Ejecutar comandos CLI de la aplicación**:
+  ```bash
+  # Verificar estado de conexión y tablas migradas:
+  docker compose run --rm app python main.py --verificar-entorno
+
+  # Aplicar migraciones pendientes:
+  docker compose run --rm app python main.py --migrar
+  ```
+
+- **Levantar únicamente el servidor PostgreSQL en Docker (para desarrollar con Python local)**:
+  ```bash
+  docker compose up -d db
+  ```
+  Esto expone PostgreSQL en `localhost:5432` con usuario `postgres` y clave `indumentaria_pg_local`.
+
+---
+
+## Referencia de Configuración (.env)
+
+El archivo `.env` controla el comportamiento de la base de datos, el módulo fiscal de ARCA, los periféricos y la información legal del comercio:
+
+| Variable | Tipo / Valores | Por Defecto | Descripción |
+| :--- | :---: | :---: | :--- |
+| `MODO_BD` | `local` \| `nube` | `local` | Define si opera contra la BD local o en modo híbrido con Supabase. |
+| `URL_BD_LOCAL` | Cadena de conexión | *(Requerido)* | URL de conexión SQLAlchemy a PostgreSQL local (driver `postgresql+psycopg://`). |
+| `URL_BD_NUBE` | Cadena de conexión | *(Opcional)* | URL a PostgreSQL en Supabase. Requerido solo si `MODO_BD=nube`. |
+| `NIVEL_LOG` | `DEBUG`, `INFO`, `WARNING`, `ERROR` | `INFO` | Nivel de detalle del log. |
+| `INDUMENTARIA_DATOS_DIR` | Ruta de directorio | Auto | Carpeta de datos y logs. En Windows usa `%ProgramData%\SistemaIndumentaria`. |
+| `INDUMENTARIA_RUTA_ENV` | Ruta de archivo | Auto | Permite indicar un archivo `.env` específico de forma explícita. |
+| `COMERCIO_NOMBRE` | Texto | `TIENDA DE INDUMENTARIA` | Nombre de fantasía impreso en los tickets. |
+| `COMERCIO_RAZON_SOCIAL` | Texto | *(Razón Social)* | Razón social legal del titular del comercio. |
+| `COMERCIO_CUIT` | CUIT con guiones | `30-00000000-0` | CUIT del comercio emisor. |
+| `COMERCIO_DOMICILIO` | Texto | `Local Comercial` | Dirección física del punto de venta. |
+| `COMERCIO_CONDICION_IVA` | Texto | `IVA Responsable Inscripto` | Condición ante el Impuesto al Valor Agregado. |
+| `COMERCIO_LEYENDA_PIE` | Texto | *(Leyenda estándar)* | Mensaje impreso al pie de los comprobantes. |
+| `ARCA_ENTORNO` | `homologacion` | `homologacion` | Entorno de ARCA. Por seguridad, solo se permite `homologacion`. |
+| `ARCA_CUIT` | CUIT numérico | Ninguno | CUIT registrado para emitir facturas electrónicas. |
+| `ARCA_PUNTO_VENTA` | Entero | `1` | Número de punto de venta habilitado en ARCA para Web Services. |
+| `ARCA_RUTA_CERTIFICADO` | Ruta a `.crt` / `.pem` | Ninguno | Certificado digital X.509 de homologación emitido por ARCA. |
+| `ARCA_RUTA_CLAVE_PRIVADA` | Ruta a `.key` | Ninguno | Clave privada RSA correspondiente al certificado. |
+| `ARCA_URL_WSAA` | URL HTTPS | *WSAA Homologación* | Endpoint del Web Service de Autenticación de ARCA. |
+| `ARCA_URL_WSFEV1` | URL HTTPS | *WSFEv1 Homologación* | Endpoint del Web Service de Factura Electrónica v1. |
+| `ARCA_MONTO_TOPE_SIN_IDENTIFICAR` | Decimal | `344488.00` | Límite a partir del cual ARCA exige DNI/CUIT del comprador. |
+| `IMPRESORA_USB_ID_VENDOR` | Hexadecimal / Entero | Ninguno | Vendor ID (ej. `0x04b8` para Epson) de la impresora térmica USB. |
+| `IMPRESORA_USB_ID_PRODUCT` | Hexadecimal / Entero | Ninguno | Product ID (ej. `0x0e15`) de la impresora térmica USB. |
+| `IMPRESORA_USB_IN_EP` | Hexadecimal / Entero | `0x82` | Endpoint USB de entrada. |
+| `IMPRESORA_USB_OUT_EP` | Hexadecimal / Entero | `0x01` | Endpoint USB de salida. |
+| `IMPRESORA_ANCHO_COLUMNAS` | Entero | `48` | Cantidad de caracteres por línea (48 para rollos térmicos de 80 mm). |
+
+> [!NOTE]
+> Si no se configuran certificados de ARCA, el sistema entra automáticamente en modo `SimuladorServiciosWebARCA`, permitiendo probar la facturación electrónica con respuestas simuladas idénticas a las reales.
+> Si no se configura una impresora USB física, se activa el doble en memoria `DobleImpresion`, registrando los tickets en los logs sin interrumpir la operación.
+
+---
+
+## Uso del Sistema y Comandos CLI
+
+El ejecutable `SistemaIndumentaria.exe` (o `python main.py`) dispone de opciones de línea de comandos para tareas de administración y mantenimiento automatizado:
+
+```bash
+# Iniciar la interfaz gráfica de usuario:
+python main.py
+
+# Crear la base de datos local y correr migraciones de Alembic hasta 'head':
+python main.py --inicializar-bd
+
+# Aplicar migraciones pendientes (head) en la base local (y nube si está en modo nube):
+python main.py --migrar
+
+# Verificar la conexión a PostgreSQL y la presencia de las tablas:
+python main.py --verificar-entorno
+
+# Usar un archivo de configuración específico:
+python main.py --env /ruta/personalizada/.env --verificar-entorno
+```
+
+---
+
+## Integración Fiscal con ARCA (Homologación)
+
+La comunicación con ARCA se efectúa de manera directa mediante SOAP/XML nativo, sin dependencias externas comerciales:
+
+1. **Autenticación (WSAA)**:
+   - Se genera un Ticket de Requerimiento de Acceso (TRA) en XML con sello de tiempo.
+   - Se firma criptográficamente mediante CMS (PKCS#7) usando la clave privada y certificado X.509 (`cryptography`).
+   - Se envía a `LoginCms` en WSAA y se obtiene un Token y Sign válidos por 12 horas.
+   - El sistema almacena en caché el ticket en `certificados/ta_wsfe_cache.xml` y lo renueva automáticamente al expirar.
+
+2. **Facturación Electrónica (WSFEv1)**:
+   - Factura B (código comprobante `6`): emitida a consumidor final con IVA discriminado a nivel interno (21%).
+   - Nota de Crédito B (código comprobante `8`): emitida en cambios o anulaciones, referenciando formalmente el comprobante de origen.
+   - Retorno y almacenamiento de CAE (Código de Autorización Electrónico) y fecha de vencimiento.
+
+3. **Prueba manual de homologación**:
+   Consulte la guía detallada en [`docs/prueba-manual-arca-homologacion.md`](file:///Users/agustinmarino/Downloads/proyecto-indumentaria/docs/prueba-manual-arca-homologacion.md) para generar claves con OpenSSL, tramitar el certificado en el portal de ARCA (WSASS) y emitir comprobantes de prueba.
+
+---
+
+## Hardware y Periféricos
+
+### 1. Lector de Códigos de Barras
+- Funciona como emulador de teclado USB (**HID Keyboard Wedge**).
+- El sistema cuenta con un interceptor global que normaliza prefijos/sufijos (lectura terminada en `Enter`), filtra lecturas erróneas y enfoca automáticamente los campos de búsqueda en todas las pantallas.
+
+### 2. Impresora Térmica de Tickets
+- Soporte para impresoras térmicas estándar de **80 mm** conectadas por USB con comandos **ESC/POS** (mediante `python-escpos`).
+- Formato de comprobante optimizado para 48 columnas, con membrete del comercio, detalle de ítems, medios de pago, desglose impositivo y datos fiscales de ARCA (CAE, vencimiento y código de barras).
+
+---
+
+## Ejecución de Pruebas Automatizadas
+
+El proyecto incluye una batería exhaustiva de **92 pruebas automatizadas** con `pytest` que verifican tanto los escenarios principales de cada caso de uso como todas sus extensiones y excepciones de negocio:
+
+```bash
+# Correr pruebas unitarias rápidas y dobles de prueba (sin requerir base de datos física):
+.venv/bin/pytest tests/test_esqueleto.py tests/test_arca.py tests/test_catalogo_importacion.py -k "not postgres"
+
+# Correr la suite completa con base de datos PostgreSQL de prueba:
+# (Requiere un servidor PostgreSQL activo o indicar URLs mediante variables)
+export URL_BD_LOCAL_PRUEBA="postgresql+psycopg://postgres:clave@localhost:5432/indumentaria_test_local"
+export URL_BD_NUBE_PRUEBA="postgresql+psycopg://postgres:clave@localhost:5432/indumentaria_test_nube"
+.venv/bin/pytest
+```
+
+---
+
+## Documentación Complementaria
+
+Para profundizar en las especificaciones de diseño, consulte los documentos ubicados en `docs/`:
+
+- [`casos-de-uso.md`](file:///Users/agustinmarino/Downloads/proyecto-indumentaria/docs/casos-de-uso.md): Especificaciones formales Fully Dressed de cada caso de uso (actores, precondiciones, garantías mínimas y de éxito, flujos principales y extensiones).
+- [`modelado-uml.md`](file:///Users/agustinmarino/Downloads/proyecto-indumentaria/docs/modelado-uml.md): Diagramas de componentes, puertos, interfaces y diagrama de despliegue físico bajo estándar UML 2.5.1.
+- [`guia-empaquetado-instalacion-win10.md`](file:///Users/agustinmarino/Downloads/proyecto-indumentaria/docs/guia-empaquetado-instalacion-win10.md): Instrucciones operativas paso a paso para la generación del `.exe` e instalador para Windows 10.
+- [`prueba-manual-arca-homologacion.md`](file:///Users/agustinmarino/Downloads/proyecto-indumentaria/docs/prueba-manual-arca-homologacion.md): Manual para homologar credenciales y certificados con los Web Services de ARCA.

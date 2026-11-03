@@ -18,6 +18,7 @@ from logica.caja import DatosJornadaCaja
 from logica.usuarios import DatosUsuario, Permiso
 from ui.autenticacion import DialogoInicioSesion
 from ui.contexto import ContextoServiciosUI
+from ui.estilos import aplicar_tema_aplicacion, estilizar_boton
 from ui.pantalla_abrir_caja import PantallaAbrirCaja
 from ui.pantalla_ajustar_stock import PantallaAjustarStock
 from ui.pantalla_anular_venta import PantallaAnularVenta
@@ -66,10 +67,11 @@ class VentanaPrincipal(QMainWindow):
         self._contexto = contexto
         self._usuario = usuario
 
+        aplicar_tema_aplicacion(self)
         self.setWindowTitle(
             "Sistema de Gestion - Tienda de Indumentaria"
         )
-        self.resize(1180, 760)
+        self.resize(1240, 800)
 
         self.botones_navegacion: dict[Permiso, QPushButton] = {}
         self.pantallas_por_permiso: dict[Permiso, QWidget] = {}
@@ -97,17 +99,21 @@ class VentanaPrincipal(QMainWindow):
         contenedor_central = QWidget(self)
         self.setCentralWidget(contenedor_central)
         diseno_raiz = QVBoxLayout(contenedor_central)
+        diseno_raiz.setContentsMargins(14, 12, 14, 14)
+        diseno_raiz.setSpacing(12)
 
         # Barra superior de sesion
         barra_superior = QFrame(contenedor_central)
-        barra_superior.setFrameShape(QFrame.Shape.StyledPanel)
+        barra_superior.setObjectName("barra_superior")
         fila_superior = QHBoxLayout(barra_superior)
+        fila_superior.setContentsMargins(12, 6, 12, 6)
 
         self.etiqueta_usuario_activo = QLabel("", barra_superior)
-        self.etiqueta_usuario_activo.setStyleSheet("font-weight: bold;")
+        self.etiqueta_usuario_activo.setObjectName("etiqueta_usuario_activo")
         self.boton_cambiar_sesion = QPushButton(
             "Cambiar / Cerrar sesion", barra_superior
         )
+        estilizar_boton(self.boton_cambiar_sesion, "secundario")
         self.boton_cambiar_sesion.clicked.connect(
             self.abrir_dialogo_cambio_sesion
         )
@@ -119,14 +125,17 @@ class VentanaPrincipal(QMainWindow):
 
         # Cuerpo principal: menu lateral + pila de pantallas
         fila_cuerpo = QHBoxLayout()
+        fila_cuerpo.setSpacing(14)
 
         panel_menu = QFrame(contenedor_central)
-        panel_menu.setFrameShape(QFrame.Shape.StyledPanel)
-        panel_menu.setFixedWidth(230)
+        panel_menu.setObjectName("panel_menu")
+        panel_menu.setFixedWidth(250)
         diseno_menu = QVBoxLayout(panel_menu)
+        diseno_menu.setContentsMargins(10, 10, 10, 10)
+        diseno_menu.setSpacing(6)
 
         etiqueta_menu = QLabel("Casos de uso", panel_menu)
-        etiqueta_menu.setStyleSheet("font-weight: bold; font-size: 14px;")
+        etiqueta_menu.setObjectName("titulo_menu_lateral")
         diseno_menu.addWidget(etiqueta_menu)
 
         self.pila_pantallas = QStackedWidget(contenedor_central)
@@ -195,6 +204,7 @@ class VentanaPrincipal(QMainWindow):
 
             boton = QPushButton(titulo, panel_menu)
             boton.setCheckable(True)
+            estilizar_boton(boton, "navegacion")
             boton.clicked.connect(
                 lambda _checked=False, p=permiso: self.ir_a_caso_de_uso(p)
             )

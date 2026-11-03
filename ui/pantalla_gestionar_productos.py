@@ -22,6 +22,12 @@ from PySide6.QtWidgets import (
 from logica.catalogo import DatosProductoCatalogo, ErrorCatalogo
 from logica.usuarios import DatosUsuario, ErrorUsuarios
 from ui.contexto import ContextoServiciosUI, formatear_moneda, parsear_decimal
+from ui.estilos import (
+    estilizar_boton,
+    estilizar_tabla,
+    estilizar_titulo_pantalla,
+    mostrar_mensaje_estado,
+)
 
 logger = logging.getLogger("indumentaria.ui.gestionar_productos")
 
@@ -49,9 +55,10 @@ class PantallaGestionarProductos(QWidget):
 
     def _construir_interfaz(self) -> None:
         diseno = QVBoxLayout(self)
+        diseno.setSpacing(10)
 
         titulo = QLabel("Gestionar productos del catalogo")
-        titulo.setStyleSheet("font-size: 16px; font-weight: bold;")
+        estilizar_titulo_pantalla(titulo)
         diseno.addWidget(titulo)
 
         # Busqueda y listado
@@ -67,6 +74,7 @@ class PantallaGestionarProductos(QWidget):
         self.casilla_ver_desactivados.setChecked(True)
         self.casilla_ver_desactivados.toggled.connect(self.cargar_catalogo)
         self.boton_refrescar = QPushButton("Actualizar listado", self)
+        estilizar_boton(self.boton_refrescar, "primario")
         self.boton_refrescar.clicked.connect(self.cargar_catalogo)
 
         fila_filtro.addWidget(self.campo_filtro, stretch=1)
@@ -95,6 +103,7 @@ class PantallaGestionarProductos(QWidget):
         self.tabla_productos.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
+        estilizar_tabla(self.tabla_productos)
         self.tabla_productos.itemSelectionChanged.connect(
             self._al_seleccionar_producto
         )
@@ -129,11 +138,13 @@ class PantallaGestionarProductos(QWidget):
 
         fila_botones = QHBoxLayout()
         self.boton_crear = QPushButton("Dar de alta (Variante A)", grupo_form)
+        estilizar_boton(self.boton_crear, "exito")
         self.boton_crear.clicked.connect(self.ejecutar_alta_producto)
 
         self.boton_modificar = QPushButton(
             "Guardar modificacion (Variante B)", grupo_form
         )
+        estilizar_boton(self.boton_modificar, "primario")
         self.boton_modificar.clicked.connect(
             self.ejecutar_modificacion_producto
         )
@@ -141,16 +152,19 @@ class PantallaGestionarProductos(QWidget):
         self.boton_desactivar = QPushButton(
             "Confirmar desactivacion (Variante C)", grupo_form
         )
+        estilizar_boton(self.boton_desactivar, "peligro")
         self.boton_desactivar.clicked.connect(
             self.ejecutar_desactivacion_producto
         )
 
         self.boton_reactivar = QPushButton("Reactivar producto", grupo_form)
+        estilizar_boton(self.boton_reactivar, "advertencia")
         self.boton_reactivar.clicked.connect(
             self.ejecutar_reactivacion_producto
         )
 
         self.boton_limpiar = QPushButton("Limpiar / Cancelar", grupo_form)
+        estilizar_boton(self.boton_limpiar, "secundario")
         self.boton_limpiar.clicked.connect(self.limpiar_formulario)
 
         fila_botones.addWidget(self.boton_crear)
@@ -352,11 +366,9 @@ class PantallaGestionarProductos(QWidget):
     def _mostrar_error(self, mensaje: str) -> None:
         self.ultimo_error = mensaje
         self.ultimo_mensaje = ""
-        self.etiqueta_estado.setStyleSheet("color: #b91c1c; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=True)
 
     def _mostrar_exito(self, mensaje: str) -> None:
         self.ultimo_error = ""
         self.ultimo_mensaje = mensaje
-        self.etiqueta_estado.setStyleSheet("color: #15803d; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=False)

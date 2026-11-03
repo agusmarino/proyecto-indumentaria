@@ -33,6 +33,12 @@ from ui.contexto import (
     formatear_moneda,
     parsear_decimal,
 )
+from ui.estilos import (
+    estilizar_boton,
+    estilizar_tabla,
+    estilizar_titulo_pantalla,
+    mostrar_mensaje_estado,
+)
 
 logger = logging.getLogger("indumentaria.ui.cerrar_caja")
 
@@ -61,21 +67,24 @@ class PantallaCerrarCaja(QWidget):
 
     def _construir_interfaz(self) -> None:
         diseno = QVBoxLayout(self)
+        diseno.setSpacing(10)
 
         titulo = QLabel("Cerrar caja y arqueo por medio de pago")
-        titulo.setStyleSheet("font-size: 16px; font-weight: bold;")
+        estilizar_titulo_pantalla(titulo)
         diseno.addWidget(titulo)
 
         fila_superior = QHBoxLayout()
         self.boton_calcular_esperado = QPushButton(
             "1. Cargar totales esperados de la jornada", self
         )
+        estilizar_boton(self.boton_calcular_esperado, "primario")
         self.boton_calcular_esperado.clicked.connect(
             self.cargar_esperado_arqueo
         )
         self.boton_autocompletar_esperado = QPushButton(
             "Copiar esperado a contado", self
         )
+        estilizar_boton(self.boton_autocompletar_esperado, "secundario")
         self.boton_autocompletar_esperado.clicked.connect(
             self.autocompletar_con_esperado
         )
@@ -109,10 +118,12 @@ class PantallaCerrarCaja(QWidget):
         self.boton_previsualizar = QPushButton(
             "3. Previsualizar diferencias", self
         )
+        estilizar_boton(self.boton_previsualizar, "primario")
         self.boton_previsualizar.clicked.connect(self.previsualizar_arqueo)
         self.boton_confirmar_cierre = QPushButton(
             "4. Confirmar cierre de caja", self
         )
+        estilizar_boton(self.boton_confirmar_cierre, "exito")
         self.boton_confirmar_cierre.clicked.connect(self.confirmar_cierre_caja)
         fila_acciones.addWidget(self.boton_previsualizar)
         fila_acciones.addWidget(self.boton_confirmar_cierre)
@@ -129,9 +140,11 @@ class PantallaCerrarCaja(QWidget):
         self.tabla_arqueo.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
+        estilizar_tabla(self.tabla_arqueo)
         diseno.addWidget(self.tabla_arqueo, stretch=1)
 
         self.etiqueta_totales = QLabel("", self)
+        self.etiqueta_totales.setProperty("rol", "banner_totales")
         diseno.addWidget(self.etiqueta_totales)
 
         self.etiqueta_estado = QLabel("", self)
@@ -264,17 +277,19 @@ class PantallaCerrarCaja(QWidget):
     def _mostrar_error(self, mensaje: str) -> None:
         self.ultimo_error = mensaje
         self.ultimo_mensaje = ""
-        self.etiqueta_estado.setStyleSheet("color: #b91c1c; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=True)
 
     def _mostrar_aviso(self, mensaje: str) -> None:
         self.ultimo_error = ""
         self.ultimo_mensaje = mensaje
-        self.etiqueta_estado.setStyleSheet("color: #b45309; font-weight: bold;")
+        self.etiqueta_estado.setStyleSheet(
+            "background-color: #FFFBEB; color: #B45309; "
+            "border: 1.5px solid #FCD34D; border-radius: 8px; "
+            "padding: 8px 12px; font-weight: 700;"
+        )
         self.etiqueta_estado.setText(mensaje)
 
     def _mostrar_exito(self, mensaje: str) -> None:
         self.ultimo_error = ""
         self.ultimo_mensaje = mensaje
-        self.etiqueta_estado.setStyleSheet("color: #15803d; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=False)

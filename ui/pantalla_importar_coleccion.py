@@ -23,6 +23,12 @@ from PySide6.QtWidgets import (
 from logica.catalogo import ResumenImportacion
 from logica.usuarios import DatosUsuario
 from ui.contexto import ContextoServiciosUI
+from ui.estilos import (
+    estilizar_boton,
+    estilizar_tabla,
+    estilizar_titulo_pantalla,
+    mostrar_mensaje_estado,
+)
 
 logger = logging.getLogger("indumentaria.ui.importar_coleccion")
 
@@ -49,9 +55,10 @@ class PantallaImportarColeccion(QWidget):
 
     def _construir_interfaz(self) -> None:
         diseno = QVBoxLayout(self)
+        diseno.setSpacing(10)
 
         titulo = QLabel("Importar coleccion de proveedor")
-        titulo.setStyleSheet("font-size: 16px; font-weight: bold;")
+        estilizar_titulo_pantalla(titulo)
         diseno.addWidget(titulo)
 
         grupo_archivo = QGroupBox(
@@ -65,6 +72,7 @@ class PantallaImportarColeccion(QWidget):
             "Ruta al archivo de la coleccion..."
         )
         self.boton_examinar = QPushButton("Examinar...", grupo_archivo)
+        estilizar_boton(self.boton_examinar, "secundario")
         self.boton_examinar.clicked.connect(self.seleccionar_archivo_dialogo)
         fila_ruta.addWidget(self.campo_ruta_archivo, stretch=1)
         fila_ruta.addWidget(self.boton_examinar)
@@ -77,6 +85,7 @@ class PantallaImportarColeccion(QWidget):
         self.boton_importar = QPushButton(
             "Importar coleccion", grupo_archivo
         )
+        estilizar_boton(self.boton_importar, "exito")
         self.boton_importar.clicked.connect(self.ejecutar_importacion)
 
         formulario.addRow("Archivo:", fila_ruta)
@@ -91,7 +100,7 @@ class PantallaImportarColeccion(QWidget):
         self.etiqueta_resumen = QLabel(
             "Creados: 0 | Actualizados: 0 | Con error: 0", grupo_resumen
         )
-        self.etiqueta_resumen.setStyleSheet("font-weight: bold;")
+        self.etiqueta_resumen.setProperty("rol", "banner_totales")
         diseno_resumen.addWidget(self.etiqueta_resumen)
 
         self.tabla_errores = QTableWidget(0, 3, grupo_resumen)
@@ -104,6 +113,7 @@ class PantallaImportarColeccion(QWidget):
         self.tabla_errores.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
+        estilizar_tabla(self.tabla_errores)
         diseno_resumen.addWidget(self.tabla_errores)
         diseno.addWidget(grupo_resumen, stretch=1)
 
@@ -175,11 +185,9 @@ class PantallaImportarColeccion(QWidget):
     def _mostrar_error(self, mensaje: str) -> None:
         self.ultimo_error = mensaje
         self.ultimo_mensaje = ""
-        self.etiqueta_estado.setStyleSheet("color: #b91c1c; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=True)
 
     def _mostrar_exito(self, mensaje: str) -> None:
         self.ultimo_error = ""
         self.ultimo_mensaje = mensaje
-        self.etiqueta_estado.setStyleSheet("color: #15803d; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=False)

@@ -1,0 +1,474 @@
+"""Sistema de diseno y hoja de estilos QSS (Paleta Clara Moderna) para la interfaz PySide6."""
+
+from typing import Literal
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QTableWidget, QWidget
+
+VarianteBoton = Literal[
+    "primario",
+    "exito",
+    "peligro",
+    "advertencia",
+    "secundario",
+    "navegacion",
+]
+
+HOJA_ESTILOS_CLARA: str = """
+/* ==========================================================================
+   PALETA CLARA MODERNA - SISTEMA DE INDUMENTARIA
+   ========================================================================== */
+
+QWidget {
+    background-color: #F1F5F9;
+    color: #0F172A;
+    font-family: "Segoe UI", "Inter", "SF Pro Display", "Helvetica Neue", Arial, sans-serif;
+    font-size: 13px;
+}
+
+QMainWindow, QDialog {
+    background-color: #F1F5F9;
+}
+
+/* --- Etiquetas generales --- */
+QLabel {
+    background-color: transparent;
+    color: #1E293B;
+    font-size: 13px;
+}
+
+QLabel[rol="titulo_pantalla"] {
+    color: #0F172A;
+    font-size: 20px;
+    font-weight: 700;
+    padding: 2px 0px 6px 0px;
+}
+
+QLabel[rol="subtitulo_atajos"] {
+    background-color: #E2E8F0;
+    color: #334155;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 12px;
+    border-radius: 8px;
+}
+
+QLabel[rol="banner_totales"] {
+    background-color: #EFF6FF;
+    color: #1E3A8A;
+    border: 1.5px solid #93C5FD;
+    border-radius: 10px;
+    padding: 10px 16px;
+    font-size: 15px;
+    font-weight: 700;
+}
+
+QLabel[rol="badge_saldo"] {
+    background-color: #ECFDF5;
+    color: #065F46;
+    border: 1.5px solid #6EE7B7;
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+/* --- Barra superior y Menu lateral --- */
+QFrame#barra_superior {
+    background-color: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 12px;
+    padding: 6px 12px;
+}
+
+QLabel#etiqueta_usuario_activo {
+    background-color: #EFF6FF;
+    color: #1D4ED8;
+    border: 1px solid #BFDBFE;
+    border-radius: 8px;
+    padding: 6px 14px;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+QFrame#panel_menu {
+    background-color: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 14px;
+    padding: 8px 6px;
+}
+
+QLabel#titulo_menu_lateral {
+    color: #64748B;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+    padding: 6px 10px 4px 10px;
+}
+
+/* --- Tarjetas / Grupos (QGroupBox) --- */
+QGroupBox {
+    background-color: #FFFFFF;
+    border: 1.5px solid #E2E8F0;
+    border-radius: 12px;
+    margin-top: 14px;
+    padding: 14px 12px 10px 12px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #1E293B;
+}
+
+QGroupBox::title {
+    subcontrol-origin: margin;
+    subcontrol-position: top left;
+    left: 14px;
+    padding: 2px 10px;
+    background-color: #EFF6FF;
+    color: #1D4ED8;
+    border: 1px solid #BFDBFE;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+/* --- Campos de entrada (QLineEdit, QComboBox, QSpinBox, QDateEdit) --- */
+QLineEdit, QComboBox, QSpinBox, QDateEdit {
+    background-color: #F8FAFC;
+    color: #0F172A;
+    border: 1.5px solid #CBD5E1;
+    border-radius: 8px;
+    padding: 7px 12px;
+    min-height: 22px;
+    font-size: 13px;
+    selection-background-color: #2563EB;
+    selection-color: #FFFFFF;
+}
+
+QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDateEdit:hover {
+    border-color: #94A3B8;
+    background-color: #FFFFFF;
+}
+
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDateEdit:focus {
+    border: 2px solid #2563EB;
+    background-color: #FFFFFF;
+}
+
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDateEdit:disabled {
+    background-color: #E2E8F0;
+    color: #64748B;
+    border-color: #CBD5E1;
+}
+
+QComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 28px;
+    border-left: 1px solid #CBD5E1;
+    border-top-right-radius: 8px;
+    border-bottom-right-radius: 8px;
+    background-color: #F1F5F9;
+}
+
+QComboBox QAbstractItemView {
+    background-color: #FFFFFF;
+    color: #0F172A;
+    border: 1px solid #CBD5E1;
+    border-radius: 8px;
+    selection-background-color: #DBEAFE;
+    selection-color: #1E3A8A;
+    padding: 4px;
+}
+
+/* --- Casillas de verificacion (QCheckBox) --- */
+QCheckBox {
+    background-color: transparent;
+    color: #1E293B;
+    font-size: 13px;
+    font-weight: 600;
+    spacing: 8px;
+    padding: 4px;
+}
+
+QCheckBox::indicator {
+    width: 18px;
+    height: 18px;
+    border: 1.5px solid #94A3B8;
+    border-radius: 5px;
+    background-color: #FFFFFF;
+}
+
+QCheckBox::indicator:hover {
+    border-color: #2563EB;
+}
+
+QCheckBox::indicator:checked {
+    background-color: #2563EB;
+    border-color: #1D4ED8;
+}
+
+/* --- Botones grandes y redondeados (QPushButton) --- */
+QPushButton {
+    background-color: #2563EB;
+    color: #FFFFFF;
+    border: none;
+    border-radius: 10px;
+    padding: 9px 18px;
+    min-height: 22px;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+QPushButton:hover {
+    background-color: #1D4ED8;
+}
+
+QPushButton:pressed {
+    background-color: #1E40AF;
+}
+
+QPushButton:disabled {
+    background-color: #CBD5E1;
+    color: #64748B;
+}
+
+/* Variante: Primario (Azul) */
+QPushButton[variante="primario"] {
+    background-color: #2563EB;
+    color: #FFFFFF;
+}
+QPushButton[variante="primario"]:hover {
+    background-color: #1D4ED8;
+}
+QPushButton[variante="primario"]:pressed {
+    background-color: #1E40AF;
+}
+
+/* Variante: Exito / Confirmacion (Verde Esmeralda) */
+QPushButton[variante="exito"] {
+    background-color: #16A34A;
+    color: #FFFFFF;
+}
+QPushButton[variante="exito"]:hover {
+    background-color: #15803D;
+}
+QPushButton[variante="exito"]:pressed {
+    background-color: #166534;
+}
+
+/* Variante: Peligro / Cancelacion / Anulacion (Rojo Coral) */
+QPushButton[variante="peligro"] {
+    background-color: #DC2626;
+    color: #FFFFFF;
+}
+QPushButton[variante="peligro"]:hover {
+    background-color: #B91C1C;
+}
+QPushButton[variante="peligro"]:pressed {
+    background-color: #991B1B;
+}
+
+/* Variante: Advertencia / Contingencia (Ambar / Naranja) */
+QPushButton[variante="advertencia"] {
+    background-color: #D97706;
+    color: #FFFFFF;
+}
+QPushButton[variante="advertencia"]:hover {
+    background-color: #B45309;
+}
+QPushButton[variante="advertencia"]:pressed {
+    background-color: #92400E;
+}
+
+/* Variante: Secundario / Neutro (Gris Pizarra Suave) */
+QPushButton[variante="secundario"] {
+    background-color: #E2E8F0;
+    color: #1E293B;
+    border: 1px solid #CBD5E1;
+}
+QPushButton[variante="secundario"]:hover {
+    background-color: #CBD5E1;
+    color: #0F172A;
+}
+QPushButton[variante="secundario"]:pressed {
+    background-color: #94A3B8;
+}
+
+/* Variante: Navegacion en menu lateral (Pildora seleccionable) */
+QPushButton[variante="navegacion"] {
+    background-color: #F8FAFC;
+    color: #334155;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    padding: 10px 14px;
+    text-align: left;
+    font-size: 13px;
+    font-weight: 600;
+}
+QPushButton[variante="navegacion"]:hover {
+    background-color: #EFF6FF;
+    color: #1D4ED8;
+    border-color: #BFDBFE;
+}
+QPushButton[variante="navegacion"]:checked {
+    background-color: #2563EB;
+    color: #FFFFFF;
+    border-color: #1D4ED8;
+    font-weight: 700;
+}
+
+/* --- Tablas modernas (QTableWidget) --- */
+QTableWidget {
+    background-color: #FFFFFF;
+    alternate-background-color: #F8FAFC;
+    color: #0F172A;
+    border: 1.5px solid #E2E8F0;
+    border-radius: 10px;
+    gridline-color: #E2E8F0;
+    selection-background-color: #DBEAFE;
+    selection-color: #1E3A8A;
+    font-size: 13px;
+}
+
+QTableWidget::item {
+    padding: 6px 10px;
+}
+
+QTableWidget::item:selected {
+    background-color: #DBEAFE;
+    color: #1E3A8A;
+    font-weight: 600;
+}
+
+QHeaderView::section {
+    background-color: #F1F5F9;
+    color: #334155;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 8px 10px;
+    border: none;
+    border-bottom: 2px solid #CBD5E1;
+    border-right: 1px solid #E2E8F0;
+}
+
+/* --- Pestanas (QTabWidget) --- */
+QTabWidget::pane {
+    background-color: #FFFFFF;
+    border: 1.5px solid #E2E8F0;
+    border-radius: 12px;
+    padding: 10px;
+    top: -1px;
+}
+
+QTabBar::tab {
+    background-color: #E2E8F0;
+    color: #475569;
+    border: 1px solid #CBD5E1;
+    border-bottom: none;
+    border-top-left-radius: 10px;
+    border-top-right-radius: 10px;
+    padding: 9px 18px;
+    margin-right: 4px;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+QTabBar::tab:hover {
+    background-color: #DBEAFE;
+    color: #1D4ED8;
+}
+
+QTabBar::tab:selected {
+    background-color: #2563EB;
+    color: #FFFFFF;
+    border-color: #1D4ED8;
+}
+
+/* --- Barras de desplazamiento (QScrollBar) --- */
+QScrollBar:vertical {
+    background: #F1F5F9;
+    width: 10px;
+    margin: 2px;
+    border-radius: 5px;
+}
+QScrollBar::handle:vertical {
+    background: #94A3B8;
+    min-height: 24px;
+    border-radius: 5px;
+}
+QScrollBar::handle:vertical:hover {
+    background: #64748B;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0px;
+}
+"""
+
+ESTILO_MENSAJE_ERROR: str = (
+    "background-color: #FEF2F2; "
+    "color: #B91C1C; "
+    "border: 1.5px solid #FCA5A5; "
+    "border-radius: 8px; "
+    "padding: 8px 12px; "
+    "font-weight: 700;"
+)
+
+ESTILO_MENSAJE_EXITO: str = (
+    "background-color: #F0FDF4; "
+    "color: #15803D; "
+    "border: 1.5px solid #86EFAC; "
+    "border-radius: 8px; "
+    "padding: 8px 12px; "
+    "font-weight: 700;"
+)
+
+
+def aplicar_tema_aplicacion(destino: QWidget | QApplication | None = None) -> None:
+    """Aplica la hoja de estilos clara moderna a la QApplication activa o a un widget raiz."""
+    app = QApplication.instance()
+    if isinstance(app, QApplication):
+        if app.styleSheet() != HOJA_ESTILOS_CLARA:
+            app.setStyleSheet(HOJA_ESTILOS_CLARA)
+    if isinstance(destino, QWidget) and not isinstance(app, QApplication):
+        destino.setStyleSheet(HOJA_ESTILOS_CLARA)
+
+
+def estilizar_boton(
+    boton: QPushButton,
+    variante: VarianteBoton = "primario",
+) -> None:
+    """Asigna la variante de color, tamano y cursor de mano a un QPushButton."""
+    boton.setProperty("variante", variante)
+    boton.setCursor(Qt.CursorShape.PointingHandCursor)
+    estilo = boton.style()
+    if estilo is not None:
+        estilo.unpolish(boton)
+        estilo.polish(boton)
+
+
+def estilizar_titulo_pantalla(etiqueta: QLabel) -> None:
+    """Aplica el rol visual de titulo principal de pantalla."""
+    etiqueta.setProperty("rol", "titulo_pantalla")
+
+
+def estilizar_tabla(tabla: QTableWidget) -> None:
+    """Activa filas alternadas y mejora la legibilidad visual de una tabla."""
+    tabla.setAlternatingRowColors(True)
+    cabecera_vertical = tabla.verticalHeader()
+    if cabecera_vertical is not None:
+        cabecera_vertical.setVisible(False)
+        cabecera_vertical.setDefaultSectionSize(34)
+
+
+def mostrar_mensaje_estado(
+    etiqueta: QLabel,
+    mensaje: str,
+    *,
+    es_error: bool,
+) -> None:
+    """Muestra un mensaje de exito o error con formato de banner redondeado."""
+    etiqueta.setStyleSheet(
+        ESTILO_MENSAJE_ERROR if es_error else ESTILO_MENSAJE_EXITO
+    )
+    etiqueta.setText(mensaje)

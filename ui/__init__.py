@@ -1,6 +1,14 @@
 """Componente de Interfaz de usuario (PySide6)."""
 
 from ui.autenticacion import DialogoInicioSesion
+from ui.estilos import (
+    HOJA_ESTILOS_CLARA,
+    aplicar_tema_aplicacion,
+    estilizar_boton,
+    estilizar_tabla,
+    estilizar_titulo_pantalla,
+    mostrar_mensaje_estado,
+)
 from ui.contexto import (
     DOC_TIPO_CONSUMIDOR_FINAL,
     DOC_TIPO_CUIT,
@@ -41,6 +49,7 @@ __all__ = [
     "ETIQUETAS_MEDIO_PAGO",
     "ETIQUETAS_TIPO_COMPROBANTE",
     "ETIQUETAS_TIPO_MOVIMIENTO",
+    "HOJA_ESTILOS_CLARA",
     "PantallaAbrirCaja",
     "PantallaAjustarStock",
     "PantallaAnularVenta",
@@ -56,9 +65,14 @@ __all__ = [
     "PantallaRegistrarRecepcion",
     "TITULOS_NAVEGACION",
     "VentanaPrincipal",
+    "aplicar_tema_aplicacion",
+    "estilizar_boton",
+    "estilizar_tabla",
+    "estilizar_titulo_pantalla",
     "etiqueta_medio_pago",
     "formatear_fecha_hora",
     "formatear_moneda",
+    "mostrar_mensaje_estado",
     "normalizar_codigo_lector",
     "parsear_decimal",
     "parsear_entero",

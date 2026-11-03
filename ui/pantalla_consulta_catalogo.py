@@ -23,6 +23,12 @@ from ui.contexto import (
     formatear_moneda,
     normalizar_codigo_lector,
 )
+from ui.estilos import (
+    estilizar_boton,
+    estilizar_tabla,
+    estilizar_titulo_pantalla,
+    mostrar_mensaje_estado,
+)
 
 logger = logging.getLogger("indumentaria.ui.consulta_catalogo")
 
@@ -48,9 +54,10 @@ class PantallaConsultarCatalogo(QWidget):
 
     def _construir_interfaz(self) -> None:
         diseno = QVBoxLayout(self)
+        diseno.setSpacing(10)
 
         titulo = QLabel("Consultar productos, stock y precios")
-        titulo.setStyleSheet("font-size: 16px; font-weight: bold;")
+        estilizar_titulo_pantalla(titulo)
         diseno.addWidget(titulo)
 
         fila_busqueda = QHBoxLayout()
@@ -66,9 +73,11 @@ class PantallaConsultarCatalogo(QWidget):
         self.casilla_incluir_desactivados.toggled.connect(self.buscar_productos)
 
         self.boton_buscar = QPushButton("Buscar", self)
+        estilizar_boton(self.boton_buscar, "primario")
         self.boton_buscar.clicked.connect(self.buscar_productos)
 
         self.boton_limpiar = QPushButton("Mostrar todos", self)
+        estilizar_boton(self.boton_limpiar, "secundario")
         self.boton_limpiar.clicked.connect(self.limpiar_busqueda)
 
         fila_busqueda.addWidget(self.campo_criterio, stretch=1)
@@ -99,6 +108,7 @@ class PantallaConsultarCatalogo(QWidget):
         self.tabla_productos.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
+        estilizar_tabla(self.tabla_productos)
         diseno.addWidget(self.tabla_productos, stretch=1)
 
         self.etiqueta_estado = QLabel("", self)
@@ -151,8 +161,9 @@ class PantallaConsultarCatalogo(QWidget):
             logger.warning("Error al consultar catalogo en UI: %s", exc)
             self.ultimo_error = str(exc)
             self.ultimo_mensaje = ""
-            self.etiqueta_estado.setStyleSheet("color: #b91c1c; font-weight: bold;")
-            self.etiqueta_estado.setText(str(exc))
+            mostrar_mensaje_estado(
+                self.etiqueta_estado, str(exc), es_error=True
+            )
             return []
 
         self.productos_mostrados = resultados
@@ -162,14 +173,19 @@ class PantallaConsultarCatalogo(QWidget):
             mensaje = "No se encontraron productos que coincidan con la busqueda."
             self.ultimo_mensaje = mensaje
             self.ultimo_error = ""
-            self.etiqueta_estado.setStyleSheet("color: #b45309; font-weight: bold;")
+            self.etiqueta_estado.setStyleSheet(
+                "background-color: #FFFBEB; color: #B45309; "
+                "border: 1.5px solid #FCD34D; border-radius: 8px; "
+                "padding: 8px 12px; font-weight: 700;"
+            )
             self.etiqueta_estado.setText(mensaje)
         else:
             mensaje = f"Se encontraron {len(resultados)} producto(s)."
             self.ultimo_mensaje = mensaje
             self.ultimo_error = ""
-            self.etiqueta_estado.setStyleSheet("color: #15803d;")
-            self.etiqueta_estado.setText(mensaje)
+            mostrar_mensaje_estado(
+                self.etiqueta_estado, mensaje, es_error=False
+            )
 
         return resultados
 

@@ -50,6 +50,12 @@ from ui.contexto import (
     parsear_decimal,
     parsear_entero,
 )
+from ui.estilos import (
+    estilizar_boton,
+    estilizar_tabla,
+    estilizar_titulo_pantalla,
+    mostrar_mensaje_estado,
+)
 
 logger = logging.getLogger("indumentaria.ui.venta")
 
@@ -82,14 +88,15 @@ class PantallaRealizarVenta(QWidget):
 
     def _construir_interfaz(self) -> None:
         diseno = QVBoxLayout(self)
+        diseno.setSpacing(10)
 
         fila_cabecera = QHBoxLayout()
         titulo = QLabel("Realizar una venta")
-        titulo.setStyleSheet("font-size: 16px; font-weight: bold;")
+        estilizar_titulo_pantalla(titulo)
         leyenda_atajos = QLabel(
             "Atajos: [F2] Codigo | [F4] Ticket | [F5] Factura B | [F6] Pago | [F10/Ctrl+Enter] Confirmar | [Esc] Cancelar"
         )
-        leyenda_atajos.setStyleSheet("color: #4b5563; font-size: 12px;")
+        leyenda_atajos.setProperty("rol", "subtitulo_atajos")
         fila_cabecera.addWidget(titulo)
         fila_cabecera.addStretch(1)
         fila_cabecera.addWidget(leyenda_atajos)
@@ -100,6 +107,7 @@ class PantallaRealizarVenta(QWidget):
         fila_carga = QHBoxLayout(grupo_carga)
 
         self.boton_iniciar_venta = QPushButton("Iniciar venta (F2)", grupo_carga)
+        estilizar_boton(self.boton_iniciar_venta, "primario")
         self.boton_iniciar_venta.clicked.connect(self.iniciar_nueva_venta)
 
         self.campo_codigo_producto = QLineEdit(grupo_carga)
@@ -116,6 +124,7 @@ class PantallaRealizarVenta(QWidget):
         self.campo_cantidad.setValue(1)
 
         self.boton_agregar_producto = QPushButton("Agregar", grupo_carga)
+        estilizar_boton(self.boton_agregar_producto, "exito")
         self.boton_agregar_producto.clicked.connect(
             self.agregar_producto_desde_campo
         )
@@ -148,12 +157,14 @@ class PantallaRealizarVenta(QWidget):
         self.boton_aplicar_ajuste_en_venta = QPushButton(
             "Ajustar stock y reintentar", self.grupo_ajuste_stock_bloqueado
         )
+        estilizar_boton(self.boton_aplicar_ajuste_en_venta, "advertencia")
         self.boton_aplicar_ajuste_en_venta.clicked.connect(
             self.ejecutar_ajuste_stock_desde_venta
         )
         self.boton_ir_pantalla_stock = QPushButton(
             "Abrir pantalla Ajustar stock", self.grupo_ajuste_stock_bloqueado
         )
+        estilizar_boton(self.boton_ir_pantalla_stock, "secundario")
         self.boton_ir_pantalla_stock.clicked.connect(
             self._emitir_navegacion_ajuste_stock
         )
@@ -185,6 +196,7 @@ class PantallaRealizarVenta(QWidget):
         self.tabla_items.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
+        estilizar_tabla(self.tabla_items)
         diseno.addWidget(self.tabla_items, stretch=1)
 
         # Fila intermedia: Comprobante, Descuento y Pagos
@@ -224,6 +236,7 @@ class PantallaRealizarVenta(QWidget):
         self.boton_aplicar_descuento = QPushButton(
             "Aplicar %", grupo_comprobante
         )
+        estilizar_boton(self.boton_aplicar_descuento, "primario")
         self.boton_aplicar_descuento.clicked.connect(
             self.aplicar_descuento_porcentual
         )
@@ -260,9 +273,11 @@ class PantallaRealizarVenta(QWidget):
         )
 
         self.boton_agregar_pago = QPushButton("Agregar pago", grupo_pagos)
+        estilizar_boton(self.boton_agregar_pago, "exito")
         self.boton_agregar_pago.clicked.connect(self.agregar_pago_desde_campo)
 
         self.boton_limpiar_pagos = QPushButton("Limpiar pagos", grupo_pagos)
+        estilizar_boton(self.boton_limpiar_pagos, "secundario")
         self.boton_limpiar_pagos.clicked.connect(self.limpiar_pagos_venta)
 
         fila_nuevo_pago.addWidget(self.combo_medio_pago)
@@ -281,6 +296,7 @@ class PantallaRealizarVenta(QWidget):
             QHeaderView.ResizeMode.Stretch
         )
         self.tabla_pagos.setMaximumHeight(110)
+        estilizar_tabla(self.tabla_pagos)
         diseno_pagos.addWidget(self.tabla_pagos)
         fila_media.addWidget(grupo_pagos, stretch=1)
 
@@ -296,12 +312,14 @@ class PantallaRealizarVenta(QWidget):
         self.boton_reintentar_arca = QPushButton(
             "Reintentar Factura B en ARCA", self.grupo_contingencia_arca
         )
+        estilizar_boton(self.boton_reintentar_arca, "advertencia")
         self.boton_reintentar_arca.clicked.connect(
             self.reintentar_confirmacion_factura_b
         )
         self.boton_emitir_ticket_contingencia = QPushButton(
             "Emitir Ticket no fiscal", self.grupo_contingencia_arca
         )
+        estilizar_boton(self.boton_emitir_ticket_contingencia, "secundario")
         self.boton_emitir_ticket_contingencia.clicked.connect(
             self.confirmar_como_ticket_no_fiscal
         )
@@ -316,21 +334,22 @@ class PantallaRealizarVenta(QWidget):
         self.etiqueta_resumen_totales = QLabel(
             "Total: $ 0.00 | Pagado: $ 0.00 | Pendiente: $ 0.00", self
         )
-        self.etiqueta_resumen_totales.setStyleSheet(
-            "font-size: 14px; font-weight: bold;"
-        )
+        self.etiqueta_resumen_totales.setProperty("rol", "banner_totales")
 
         self.boton_confirmar_venta = QPushButton(
             "Confirmar venta (F10)", self
         )
+        estilizar_boton(self.boton_confirmar_venta, "exito")
         self.boton_confirmar_venta.clicked.connect(self.confirmar_venta_actual)
 
         self.boton_cancelar_venta = QPushButton("Cancelar venta (Esc)", self)
+        estilizar_boton(self.boton_cancelar_venta, "peligro")
         self.boton_cancelar_venta.clicked.connect(self.cancelar_venta_actual)
 
         self.boton_reimprimir_comprobante = QPushButton(
             "Reimprimir ultimo comprobante", self
         )
+        estilizar_boton(self.boton_reimprimir_comprobante, "secundario")
         self.boton_reimprimir_comprobante.clicked.connect(
             self.reimprimir_ultimo_comprobante
         )
@@ -910,11 +929,9 @@ class PantallaRealizarVenta(QWidget):
     def _mostrar_error(self, mensaje: str) -> None:
         self.ultimo_error = mensaje
         self.ultimo_mensaje = ""
-        self.etiqueta_estado.setStyleSheet("color: #b91c1c; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=True)
 
     def _mostrar_exito(self, mensaje: str) -> None:
         self.ultimo_error = ""
         self.ultimo_mensaje = mensaje
-        self.etiqueta_estado.setStyleSheet("color: #15803d; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=False)

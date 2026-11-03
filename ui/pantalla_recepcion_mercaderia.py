@@ -37,6 +37,12 @@ from ui.contexto import (
     normalizar_codigo_lector,
     parsear_decimal,
 )
+from ui.estilos import (
+    estilizar_boton,
+    estilizar_tabla,
+    estilizar_titulo_pantalla,
+    mostrar_mensaje_estado,
+)
 
 logger = logging.getLogger("indumentaria.ui.recepcion_mercaderia")
 
@@ -66,9 +72,10 @@ class PantallaRegistrarRecepcion(QWidget):
 
     def _construir_interfaz(self) -> None:
         diseno = QVBoxLayout(self)
+        diseno.setSpacing(10)
 
         titulo = QLabel("Registrar recepcion de mercaderia")
-        titulo.setStyleSheet("font-size: 16px; font-weight: bold;")
+        estilizar_titulo_pantalla(titulo)
         diseno.addWidget(titulo)
 
         # Paso 2: Datos de la boleta
@@ -113,6 +120,7 @@ class PantallaRegistrarRecepcion(QWidget):
         self.boton_agregar_item = QPushButton(
             "Identificar y agregar item", grupo_carga
         )
+        estilizar_boton(self.boton_agregar_item, "primario")
         self.boton_agregar_item.clicked.connect(
             self.identificar_y_agregar_item
         )
@@ -141,6 +149,7 @@ class PantallaRegistrarRecepcion(QWidget):
         self.boton_confirmar_alta_item = QPushButton(
             "Agregar item con datos de alta", self.grupo_alta_en_recepcion
         )
+        estilizar_boton(self.boton_confirmar_alta_item, "advertencia")
         self.boton_confirmar_alta_item.clicked.connect(
             self.confirmar_item_con_datos_alta
         )
@@ -172,6 +181,7 @@ class PantallaRegistrarRecepcion(QWidget):
         self.tabla_items.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
+        estilizar_tabla(self.tabla_items)
         diseno.addWidget(self.tabla_items, stretch=1)
 
         # Paso 5: Confirmar o cancelar recepcion
@@ -179,12 +189,14 @@ class PantallaRegistrarRecepcion(QWidget):
         self.boton_confirmar_recepcion = QPushButton(
             "Confirmar recepcion y sumar stock", self
         )
+        estilizar_boton(self.boton_confirmar_recepcion, "exito")
         self.boton_confirmar_recepcion.clicked.connect(
             self.confirmar_recepcion
         )
         self.boton_cancelar_recepcion = QPushButton(
             "Cancelar recepcion", self
         )
+        estilizar_boton(self.boton_cancelar_recepcion, "peligro")
         self.boton_cancelar_recepcion.clicked.connect(self.cancelar_recepcion)
         fila_acciones.addStretch(1)
         fila_acciones.addWidget(self.boton_confirmar_recepcion)
@@ -380,17 +392,19 @@ class PantallaRegistrarRecepcion(QWidget):
     def _mostrar_error(self, mensaje: str) -> None:
         self.ultimo_error = mensaje
         self.ultimo_mensaje = ""
-        self.etiqueta_estado.setStyleSheet("color: #b91c1c; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=True)
 
     def _mostrar_aviso(self, mensaje: str) -> None:
         self.ultimo_error = ""
         self.ultimo_mensaje = mensaje
-        self.etiqueta_estado.setStyleSheet("color: #b45309; font-weight: bold;")
+        self.etiqueta_estado.setStyleSheet(
+            "background-color: #FFFBEB; color: #B45309; "
+            "border: 1.5px solid #FCD34D; border-radius: 8px; "
+            "padding: 8px 12px; font-weight: 700;"
+        )
         self.etiqueta_estado.setText(mensaje)
 
     def _mostrar_exito(self, mensaje: str) -> None:
         self.ultimo_error = ""
         self.ultimo_mensaje = mensaje
-        self.etiqueta_estado.setStyleSheet("color: #15803d; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=False)

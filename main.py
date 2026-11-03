@@ -47,7 +47,12 @@ from logica.ventas import (
     Impresion,
     ServicioVentas,
 )
-from ui import ContextoServiciosUI, DialogoInicioSesion, VentanaPrincipal
+from ui import (
+    ContextoServiciosUI,
+    DialogoInicioSesion,
+    VentanaPrincipal,
+    aplicar_tema_aplicacion,
+)
 
 logger = logging.getLogger("indumentaria.main")
 
@@ -290,6 +295,7 @@ def ejecutar_interfaz_grafica(configuracion: Configuracion) -> int:
 
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("Sistema de Indumentaria")
+    aplicar_tema_aplicacion(app)
 
     try:
         inicializar_base_datos(configuracion.url_bd_local, revision="head")

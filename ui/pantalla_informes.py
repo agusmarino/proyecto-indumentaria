@@ -40,6 +40,12 @@ from ui.contexto import (
     formatear_moneda,
     parsear_uuid,
 )
+from ui.estilos import (
+    estilizar_boton,
+    estilizar_tabla,
+    estilizar_titulo_pantalla,
+    mostrar_mensaje_estado,
+)
 
 logger = logging.getLogger("indumentaria.ui.informes")
 
@@ -64,9 +70,10 @@ class PantallaConsultarInformes(QWidget):
 
     def _construir_interfaz(self) -> None:
         diseno = QVBoxLayout(self)
+        diseno.setSpacing(10)
 
         titulo = QLabel("Consultar informes de ventas")
-        titulo.setStyleSheet("font-size: 16px; font-weight: bold;")
+        estilizar_titulo_pantalla(titulo)
         diseno.addWidget(titulo)
 
         # Paso 1 y 2: Seleccion de tipo de periodo, parametros y filtros
@@ -90,6 +97,7 @@ class PantallaConsultarInformes(QWidget):
         self.boton_usar_jornada_abierta = QPushButton(
             "Usar jornada abierta", grupo_parametros
         )
+        estilizar_boton(self.boton_usar_jornada_abierta, "secundario")
         self.boton_usar_jornada_abierta.clicked.connect(
             self.cargar_id_jornada_abierta
         )
@@ -141,6 +149,7 @@ class PantallaConsultarInformes(QWidget):
         self.boton_generar_informe = QPushButton(
             "Generar informe", grupo_parametros
         )
+        estilizar_boton(self.boton_generar_informe, "primario")
         self.boton_generar_informe.clicked.connect(self.generar_informe)
 
         fila_filtros.addWidget(QLabel("Medio de pago:", grupo_parametros))
@@ -169,6 +178,7 @@ class PantallaConsultarInformes(QWidget):
         self.tabla_movimientos.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
+        estilizar_tabla(self.tabla_movimientos)
         diseno.addWidget(self.tabla_movimientos, stretch=2)
 
         grupo_totales = QGroupBox("Totales por medio de pago", self)
@@ -184,14 +194,13 @@ class PantallaConsultarInformes(QWidget):
             QHeaderView.ResizeMode.Stretch
         )
         self.tabla_totales.setMaximumHeight(140)
+        estilizar_tabla(self.tabla_totales)
         diseno_totales.addWidget(self.tabla_totales)
 
         self.etiqueta_resumen_general = QLabel(
             "Total general: $ 0.00", grupo_totales
         )
-        self.etiqueta_resumen_general.setStyleSheet(
-            "font-size: 14px; font-weight: bold;"
-        )
+        self.etiqueta_resumen_general.setProperty("rol", "banner_totales")
         diseno_totales.addWidget(self.etiqueta_resumen_general)
         diseno.addWidget(grupo_totales, stretch=1)
 
@@ -351,17 +360,19 @@ class PantallaConsultarInformes(QWidget):
     def _mostrar_error(self, mensaje: str) -> None:
         self.ultimo_error = mensaje
         self.ultimo_mensaje = ""
-        self.etiqueta_estado.setStyleSheet("color: #b91c1c; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=True)
 
     def _mostrar_aviso(self, mensaje: str) -> None:
         self.ultimo_error = ""
         self.ultimo_mensaje = mensaje
-        self.etiqueta_estado.setStyleSheet("color: #b45309; font-weight: bold;")
+        self.etiqueta_estado.setStyleSheet(
+            "background-color: #FFFBEB; color: #B45309; "
+            "border: 1.5px solid #FCD34D; border-radius: 8px; "
+            "padding: 8px 12px; font-weight: 700;"
+        )
         self.etiqueta_estado.setText(mensaje)
 
     def _mostrar_exito(self, mensaje: str) -> None:
         self.ultimo_error = ""
         self.ultimo_mensaje = mensaje
-        self.etiqueta_estado.setStyleSheet("color: #15803d; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=False)

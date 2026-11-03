@@ -23,6 +23,11 @@ from ui.contexto import (
     formatear_moneda,
     parsear_decimal,
 )
+from ui.estilos import (
+    estilizar_boton,
+    estilizar_titulo_pantalla,
+    mostrar_mensaje_estado,
+)
 
 logger = logging.getLogger("indumentaria.ui.abrir_caja")
 
@@ -49,17 +54,20 @@ class PantallaAbrirCaja(QWidget):
 
     def _construir_interfaz(self) -> None:
         diseno = QVBoxLayout(self)
+        diseno.setSpacing(12)
 
         titulo = QLabel("Abrir caja")
-        titulo.setStyleSheet("font-size: 16px; font-weight: bold;")
+        estilizar_titulo_pantalla(titulo)
         diseno.addWidget(titulo)
 
         grupo_estado = QGroupBox("Estado actual de la caja", self)
         diseno_estado = QVBoxLayout(grupo_estado)
         self.etiqueta_jornada_actual = QLabel("Sin verificar", grupo_estado)
+        self.etiqueta_jornada_actual.setProperty("rol", "banner_totales")
         self.boton_refrescar_estado = QPushButton(
             "Actualizar estado de caja", grupo_estado
         )
+        estilizar_boton(self.boton_refrescar_estado, "secundario")
         self.boton_refrescar_estado.clicked.connect(self.refrescar_estado_caja)
         diseno_estado.addWidget(self.etiqueta_jornada_actual)
         diseno_estado.addWidget(self.boton_refrescar_estado)
@@ -77,6 +85,7 @@ class PantallaAbrirCaja(QWidget):
 
         fila_botones = QHBoxLayout()
         self.boton_abrir_caja = QPushButton("Abrir caja", grupo_apertura)
+        estilizar_boton(self.boton_abrir_caja, "exito")
         self.boton_abrir_caja.clicked.connect(self.ejecutar_apertura)
         fila_botones.addWidget(self.boton_abrir_caja)
         fila_botones.addStretch(1)
@@ -151,11 +160,9 @@ class PantallaAbrirCaja(QWidget):
     def _mostrar_error(self, mensaje: str) -> None:
         self.ultimo_error = mensaje
         self.ultimo_mensaje = ""
-        self.etiqueta_estado.setStyleSheet("color: #b91c1c; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=True)
 
     def _mostrar_exito(self, mensaje: str) -> None:
         self.ultimo_error = ""
         self.ultimo_mensaje = mensaje
-        self.etiqueta_estado.setStyleSheet("color: #15803d; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=False)

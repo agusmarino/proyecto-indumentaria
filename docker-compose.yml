@@ -1,0 +1,76 @@
+version: '3.8'
+
+services:
+  # 1. Servidor de base de datos PostgreSQL 16
+  db:
+    image: postgres:16-alpine
+    container_name: indumentaria-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: indumentaria_pg_local
+      POSTGRES_DB: indumentaria_local
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d indumentaria_local"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 2. Aplicacion de Gestion de Indumentaria (con interfaz web noVNC y CLI)
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: indumentaria-app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MODO_BD: local
+      URL_BD_LOCAL: postgresql+psycopg://postgres:indumentaria_pg_local@db:5432/indumentaria_local
+      URL_BD_LOCAL_PRUEBA: postgresql+psycopg://postgres:indumentaria_pg_local@db:5432/indumentaria_test_local
+      URL_BD_NUBE_PRUEBA: postgresql+psycopg://postgres:indumentaria_pg_local@db:5432/indumentaria_test_nube
+      NIVEL_LOG: INFO
+      AUTO_MIGRAR: 1
+      WEB_PORT: 8080
+      VNC_PORT: 5900
+      RESOLUTION: 1366x768x24
+    ports:
+      - "8080:8080"  # Interfaz grafica disponible en http://localhost:8080
+      - "5900:5900"  # Servidor VNC directo (opcional para visores como RealVNC o TigerVNC)
+    volumes:
+      - .:/app
+      - app_data:/root/.local/share/SistemaIndumentaria
+    command: ["app"]
+
+  # 3. Servicio para ejecucion de la suite de pruebas automatizadas (pytest)
+  tests:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: indumentaria-tests
+    profiles:
+      - test
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MODO_BD: local
+      URL_BD_LOCAL_PRUEBA: postgresql+psycopg://postgres:indumentaria_pg_local@db:5432/indumentaria_test_local
+      URL_BD_NUBE_PRUEBA: postgresql+psycopg://postgres:indumentaria_pg_local@db:5432/indumentaria_test_nube
+      QT_QPA_PLATFORM: offscreen
+    volumes:
+      - .:/app
+    command: ["pytest"]
+
+volumes:
+  pgdata:
+    driver: local
+  app_data:
+    driver: local

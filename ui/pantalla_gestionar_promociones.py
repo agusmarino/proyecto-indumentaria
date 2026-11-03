@@ -33,6 +33,12 @@ from ui.contexto import (
     formatear_fecha_hora,
     parsear_decimal,
 )
+from ui.estilos import (
+    estilizar_boton,
+    estilizar_tabla,
+    estilizar_titulo_pantalla,
+    mostrar_mensaje_estado,
+)
 
 logger = logging.getLogger("indumentaria.ui.gestionar_promociones")
 
@@ -83,11 +89,13 @@ class PantallaGestionarPromociones(QWidget):
 
     def _construir_interfaz(self) -> None:
         diseno = QVBoxLayout(self)
+        diseno.setSpacing(10)
 
         fila_cab = QHBoxLayout()
         titulo = QLabel("Gestionar promociones de venta en cuotas")
-        titulo.setStyleSheet("font-size: 16px; font-weight: bold;")
+        estilizar_titulo_pantalla(titulo)
         self.boton_refrescar = QPushButton("Actualizar listado", self)
+        estilizar_boton(self.boton_refrescar, "primario")
         self.boton_refrescar.clicked.connect(self.cargar_promociones)
         fila_cab.addWidget(titulo)
         fila_cab.addStretch(1)
@@ -114,6 +122,7 @@ class PantallaGestionarPromociones(QWidget):
         self.tabla_promociones.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
+        estilizar_tabla(self.tabla_promociones)
         self.tabla_promociones.itemSelectionChanged.connect(
             self._al_seleccionar_promocion
         )
@@ -158,24 +167,29 @@ class PantallaGestionarPromociones(QWidget):
 
         fila_botones = QHBoxLayout()
         self.boton_crear = QPushButton("Crear promocion", grupo_form)
+        estilizar_boton(self.boton_crear, "exito")
         self.boton_crear.clicked.connect(self.ejecutar_alta_promocion)
 
         self.boton_modificar = QPushButton("Guardar modificacion", grupo_form)
+        estilizar_boton(self.boton_modificar, "primario")
         self.boton_modificar.clicked.connect(
             self.ejecutar_modificacion_promocion
         )
 
         self.boton_desactivar = QPushButton("Desactivar promocion", grupo_form)
+        estilizar_boton(self.boton_desactivar, "peligro")
         self.boton_desactivar.clicked.connect(
             self.ejecutar_desactivacion_promocion
         )
 
         self.boton_reactivar = QPushButton("Reactivar promocion", grupo_form)
+        estilizar_boton(self.boton_reactivar, "advertencia")
         self.boton_reactivar.clicked.connect(
             self.ejecutar_reactivacion_promocion
         )
 
         self.boton_limpiar = QPushButton("Limpiar / Cancelar", grupo_form)
+        estilizar_boton(self.boton_limpiar, "secundario")
         self.boton_limpiar.clicked.connect(self.limpiar_formulario)
 
         fila_botones.addWidget(self.boton_crear)
@@ -409,11 +423,9 @@ class PantallaGestionarPromociones(QWidget):
     def _mostrar_error(self, mensaje: str) -> None:
         self.ultimo_error = mensaje
         self.ultimo_mensaje = ""
-        self.etiqueta_estado.setStyleSheet("color: #b91c1c; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=True)
 
     def _mostrar_exito(self, mensaje: str) -> None:
         self.ultimo_error = ""
         self.ultimo_mensaje = mensaje
-        self.etiqueta_estado.setStyleSheet("color: #15803d; font-weight: bold;")
-        self.etiqueta_estado.setText(mensaje)
+        mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=False)
