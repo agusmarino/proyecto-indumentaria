@@ -27,6 +27,10 @@ modulos_ocultos = [
     "cryptography",
     "escpos",
     "escpos.printer",
+    "usb",
+    "usb.core",
+    "usb.backend.libusb1",
+    "usb.backend.libusb0",
     "PySide6.QtCore",
     "PySide6.QtGui",
     "PySide6.QtWidgets",
@@ -37,6 +41,7 @@ modulos_ocultos += collect_submodules("importacion")
 modulos_ocultos += collect_submodules("integracion_arca")
 modulos_ocultos += collect_submodules("logica")
 modulos_ocultos += collect_submodules("ui")
+modulos_ocultos += collect_submodules("usb")
 
 modulos_excluidos = [
     "PyQt5",

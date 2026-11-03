@@ -387,6 +387,11 @@ class ServicioUsuarios:
         )
         return reactivado
 
+    def existe_administrador(self) -> bool:
+        """Indica si existe al menos un usuario con rol Administrador registrado."""
+        with self._persistencia.sesion_lectura() as sesion:
+            return self._contar_administradores_totales_en_sesion(sesion) > 0
+
     @staticmethod
     def _validar_actor_administrador_en_sesion(
         sesion: Session, actor_id: UUID

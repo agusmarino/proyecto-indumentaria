@@ -218,12 +218,9 @@ def preparar_dialogo_inicio_sesion(
     contexto_ui: ContextoServiciosUI,
     persistencia: Persistencia,
 ) -> DialogoInicioSesion:
-    """Crea el dialogo de inicio de sesion y selecciona la pestana de Primer Administrador si la base esta vacia."""
+    """Crea el dialogo de inicio de sesion y configura la visibilidad de la pestana de Primer Administrador."""
     dialogo = DialogoInicioSesion(contexto_ui.gestion_usuarios)
-    if not existe_administrador_registrado(persistencia):
-        dialogo.pestanas.setCurrentIndex(1)
-    else:
-        dialogo.pestanas.setCurrentIndex(0)
+    dialogo.actualizar_visibilidad_primer_administrador()
     return dialogo
 
 

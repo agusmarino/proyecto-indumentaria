@@ -34,21 +34,35 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "driverimpresora"; Description: "Configurar driver USB (WinUSB) para impresora termica SPRT"; GroupDescription: "Dispositivos adicionales:"; Flags: checkedonce
 
 [Dirs]
 Name: "{commonappdata}\{#NombreCortoApp}"; Permissions: users-modify
 Name: "{commonappdata}\{#NombreCortoApp}\logs"; Permissions: users-modify
 Name: "{commonappdata}\{#NombreCortoApp}\certificados"; Permissions: users-modify
+Name: "{app}\herramientas"; Permissions: users-modify
+Name: "{app}\redist"; Permissions: users-modify
 
 [Files]
 ; Binarios de la aplicacion generados por PyInstaller (--onedir)
 Source: "{#RutaDistExe}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Herramientas de configuracion de dispositivos
+Source: "instalar_driver_impresora.ps1"; DestDir: "{app}\herramientas"; Flags: ignoreversion
+#if FileExists("redist\wdi-simple.exe")
+Source: "redist\wdi-simple.exe"; DestDir: "{app}\redist"; Flags: ignoreversion
+#endif
+#if FileExists("redist\zadig.exe")
+Source: "redist\zadig.exe"; DestDir: "{app}\redist"; Flags: ignoreversion
+#endif
 ; Instalador oficial de PostgreSQL 16 (EnterpriseDB) para aprovisionamiento offline
 Source: "{#InstaladorPostgres}"; DestDir: "{tmp}"; Flags: ignoreversion deleteafterinstall; Check: DebeExtraerInstaladorPostgres
 
 [Icons]
 Name: "{autoprograms}\{#NombreApp}"; Filename: "{app}\{#EjecutableApp}"
 Name: "{autoprograms}\Configuracion de {#NombreCortoApp}"; Filename: "{commonappdata}\{#NombreCortoApp}"
+Name: "{autoprograms}\Configurar Impresora Termica USB"; Filename: "powershell.exe"; \
+    Parameters: "-ExecutionPolicy Bypass -File ""{app}\herramientas\instalar_driver_impresora.ps1"""; \
+    IconFilename: "{app}\{#EjecutableApp}"
 Name: "{autodesktop}\{#NombreApp}"; Filename: "{app}\{#EjecutableApp}"; Tasks: desktopicon
 
 [Run]
@@ -65,7 +79,14 @@ Filename: "{app}\{#EjecutableApp}"; \
     StatusMsg: "Creando la base de datos local y aplicando las migraciones del esquema..."; \
     Flags: waituntilterminated runhidden
 
-; 3. Opcion para iniciar el sistema al finalizar el asistente
+; 3. Configurar driver USB e impresora termica si la tarea fue seleccionada
+Filename: "powershell.exe"; \
+    Parameters: "-ExecutionPolicy Bypass -File ""{app}\herramientas\instalar_driver_impresora.ps1"" -Silencioso"; \
+    StatusMsg: "Configurando driver USB para impresora termica SPRT..."; \
+    Flags: waituntilterminated runhidden; \
+    Tasks: driverimpresora
+
+; 4. Opcion para iniciar el sistema al finalizar el asistente
 Filename: "{app}\{#EjecutableApp}"; \
     Description: "Iniciar {#NombreApp}"; \
     Flags: nowait postinstall skipifsilent
@@ -212,9 +233,9 @@ begin
     Contenido.Add('COMERCIO_LEYENDA_PIE=Gracias por su compra - Cambios con etiqueta y comprobante');
     Contenido.Add('');
     Contenido.Add('# Impresora termica USB (ESC/POS, rollo 80 mm / 48 columnas)');
-    Contenido.Add('IMPRESORA_USB_ID_VENDOR=');
-    Contenido.Add('IMPRESORA_USB_ID_PRODUCT=');
-    Contenido.Add('IMPRESORA_USB_IN_EP=0x82');
+    Contenido.Add('IMPRESORA_USB_ID_VENDOR=0x0483');
+    Contenido.Add('IMPRESORA_USB_ID_PRODUCT=0x5720');
+    Contenido.Add('IMPRESORA_USB_IN_EP=0x81');
     Contenido.Add('IMPRESORA_USB_OUT_EP=0x01');
     Contenido.Add('IMPRESORA_ANCHO_COLUMNAS=48');
 

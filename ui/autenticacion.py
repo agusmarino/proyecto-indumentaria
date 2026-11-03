@@ -63,9 +63,12 @@ class DialogoInicioSesion(QDialog):
         diseno_principal.addWidget(titulo)
 
         self.pestanas = QTabWidget(self)
-        self.pestanas.addTab(self._crear_panel_login(), "Ingresar")
+        self.panel_login = self._crear_panel_login()
+        self.panel_primer_admin = self._crear_panel_primer_administrador()
+
+        self.pestanas.addTab(self.panel_login, "Ingresar")
         self.pestanas.addTab(
-            self._crear_panel_primer_administrador(),
+            self.panel_primer_admin,
             "Primer Administrador",
         )
         diseno_principal.addWidget(self.pestanas)
@@ -73,6 +76,8 @@ class DialogoInicioSesion(QDialog):
         self.etiqueta_estado = QLabel("")
         self.etiqueta_estado.setWordWrap(True)
         diseno_principal.addWidget(self.etiqueta_estado)
+
+        self.actualizar_visibilidad_primer_administrador()
 
     def _crear_panel_login(self) -> QWidget:
         contenedor = QWidget(self)
@@ -157,6 +162,29 @@ class DialogoInicioSesion(QDialog):
         self.ultimo_mensaje = mensaje
         mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=False)
 
+    def actualizar_visibilidad_primer_administrador(self) -> None:
+        """Muestra u oculta la pestana de Primer Administrador segun si ya existe un Administrador."""
+        existe = False
+        try:
+            if hasattr(self._gestion_usuarios, "existe_administrador"):
+                existe = bool(self._gestion_usuarios.existe_administrador())
+        except Exception as exc:
+            logger.warning("No se pudo verificar existencia de administrador: %s", exc)
+
+        indice_admin = self.pestanas.indexOf(self.panel_primer_admin)
+        if existe:
+            if indice_admin != -1:
+                self.pestanas.removeTab(indice_admin)
+            self.pestanas.tabBar().setVisible(False)
+            self.pestanas.setCurrentIndex(0)
+            self.campo_identificador.setFocus()
+        else:
+            if indice_admin == -1:
+                self.pestanas.addTab(self.panel_primer_admin, "Primer Administrador")
+            self.pestanas.tabBar().setVisible(True)
+            self.pestanas.setCurrentWidget(self.panel_primer_admin)
+            self.campo_admin_identificador.setFocus()
+
     def iniciar_sesion(self) -> DatosUsuario | None:
         """Autentica al usuario delegando en GestionUsuarios.autenticar."""
         identificador = self.campo_identificador.text()
@@ -193,6 +221,7 @@ class DialogoInicioSesion(QDialog):
             return None
 
         self.usuario_autenticado = creado
+        self.actualizar_visibilidad_primer_administrador()
         self._mostrar_exito(
             f"Primer Administrador '{creado.identificador}' creado y autenticado."
         )

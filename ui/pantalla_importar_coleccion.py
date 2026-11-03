@@ -62,7 +62,7 @@ class PantallaImportarColeccion(QWidget):
         diseno.addWidget(titulo)
 
         grupo_archivo = QGroupBox(
-            "Seleccion de archivo de coleccion (CSV / Excel)", self
+            "Seleccion de archivo de coleccion (TXT ancho fijo / CSV)", self
         )
         formulario = QFormLayout(grupo_archivo)
 
@@ -131,7 +131,7 @@ class PantallaImportarColeccion(QWidget):
             self,
             "Seleccionar archivo de coleccion",
             "",
-            "Archivos de coleccion (*.csv *.xlsx *.xls);;Todos los archivos (*.*)",
+            "Archivos de coleccion (*.txt *.csv);;Archivos de texto (*.txt);;Archivos CSV (*.csv);;Todos los archivos (*.*)",
         )
         if ruta:
             self.campo_ruta_archivo.setText(ruta)

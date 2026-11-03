@@ -25,6 +25,66 @@ _COLUMNAS_CSV_REQUERIDAS = {
     "precio_venta",
 }
 
+_SINONIMOS_COLUMNAS: dict[str, tuple[str, ...]] = {
+    "codigo": (
+        "codigo",
+        "código",
+        "cod",
+        "articulo",
+        "artículo",
+        "art",
+        "item",
+        "codigo_producto",
+    ),
+    "nombre": (
+        "nombre",
+        "descripcion",
+        "descripción",
+        "desc",
+        "producto",
+        "detalle",
+        "nombre_producto",
+    ),
+    "categoria": (
+        "categoria",
+        "categoría",
+        "rubro",
+        "familia",
+        "seccion",
+        "sección",
+    ),
+    "talle": (
+        "talle",
+        "talla",
+        "size",
+        "tamano",
+        "tamaño",
+    ),
+    "precio_compra": (
+        "precio_compra",
+        "precio compra",
+        "preciocompra",
+        "compra",
+        "costo",
+        "precio_costo",
+        "precio costo",
+        "p_compra",
+        "pc",
+    ),
+    "precio_venta": (
+        "precio_venta",
+        "precio venta",
+        "precioventa",
+        "venta",
+        "precio",
+        "pvp",
+        "precio_lista",
+        "precio lista",
+        "p_venta",
+        "pv",
+    ),
+}
+
 _LARGO_MINIMO_ANCHO_FIJO = 102
 _CUANTIZACION_PRECIO = Decimal("0.01")
 
@@ -49,10 +109,6 @@ def _parece_linea_ancho_fijo(linea: str) -> bool:
     if len(linea) < _LARGO_MINIMO_ANCHO_FIJO:
         return False
 
-    campo_codigo = linea[0:19].strip()
-    if "%" not in campo_codigo and "$" not in campo_codigo:
-        return False
-
     try:
         Decimal(linea[53:65].strip())
         Decimal(linea[65:77].strip())
@@ -63,15 +119,19 @@ def _parece_linea_ancho_fijo(linea: str) -> bool:
 
 
 def _separar_codigo_y_variante(codigo_completo: str) -> tuple[str, str] | None:
-    """Separa ``codigo_completo`` en ``(codigo_base, variante)`` usando '%' o '$'."""
-    for separador in ("%", "$"):
+    """Separa ``codigo_completo`` en ``(codigo_base, variante)`` usando '%', '$', '-' o '/'."""
+    for separador in ("%", "$", "-", "/"):
         if separador in codigo_completo:
             partes = codigo_completo.split(separador, maxsplit=1)
             base = partes[0].strip()
             variante = partes[1].strip()
             if base and variante:
                 return base, variante
-            return None
+            if base and not variante:
+                return None
+    limpio = codigo_completo.strip()
+    if limpio:
+        return limpio, ""
     return None
 
 
@@ -99,23 +159,19 @@ class AnalizadorArchivosColeccion:
                 f"El archivo '{ruta.name}' no contiene registros."
             )
 
-        primera_linea = lineas_no_vacias[0]
-        if _parece_linea_ancho_fijo(primera_linea):
+        # 1. Detectar si el archivo contiene lineas de ancho fijo (170 caracteres con importes en posiciones fijas)
+        if any(_parece_linea_ancho_fijo(linea) for linea in lineas_no_vacias[:10]):
             return self._analizar_ancho_fijo(
                 lineas_no_vacias,
                 nombre_archivo=ruta.name,
                 categoria_por_defecto=categoria_por_defecto,
             )
 
-        if ruta.suffix.lower() == ".csv" or "," in primera_linea or ";" in primera_linea:
-            return self._analizar_csv(
-                contenido,
-                nombre_archivo=ruta.name,
-                categoria_por_defecto=categoria_por_defecto,
-            )
-
-        raise ErrorFormatoArchivoInvalido(
-            f"El archivo '{ruta.name}' no tiene un formato de coleccion valido (ancho fijo ni CSV)."
+        # 2. Si no es ancho fijo, analizar como archivo delimitado (CSV / TSV / texto con separadores)
+        return self._analizar_csv(
+            contenido,
+            nombre_archivo=ruta.name,
+            categoria_por_defecto=categoria_por_defecto,
         )
 
     def _analizar_ancho_fijo(
@@ -202,7 +258,11 @@ class AnalizadorArchivosColeccion:
                 )
                 continue
 
-            talle = variante[-2:] if len(variante) >= 2 else variante
+            talle = (
+                variante[-2:]
+                if len(variante) >= 2
+                else (variante if variante else "U")
+            )
             categoria = cat_fija if cat_fija is not None else nombre.split()[0]
 
             registros.append(
@@ -245,7 +305,15 @@ class AnalizadorArchivosColeccion:
             )
 
         encabezado_crudo = lineas[0]
-        delimitador = ";" if encabezado_crudo.count(";") > encabezado_crudo.count(",") else ","
+        conteos = {
+            ";": encabezado_crudo.count(";"),
+            "\t": encabezado_crudo.count("\t"),
+            ",": encabezado_crudo.count(","),
+            "|": encabezado_crudo.count("|"),
+        }
+        delimitador = max(conteos, key=conteos.get)
+        if conteos[delimitador] == 0:
+            delimitador = ","
 
         lector = csv.DictReader(io.StringIO("\n".join(lineas)), delimiter=delimitador)
         if not lector.fieldnames:
@@ -253,12 +321,33 @@ class AnalizadorArchivosColeccion:
                 f"El archivo CSV '{nombre_archivo}' no posee encabezados."
             )
 
-        mapa_columnas = {
+        nombres_en_archivo = {
             nombre_col.strip().lower(): nombre_col
             for nombre_col in lector.fieldnames
             if nombre_col is not None
         }
-        faltantes = _COLUMNAS_CSV_REQUERIDAS - set(mapa_columnas.keys())
+
+        # Resolver cada columna estandar usando su nombre exacto o sinonimos
+        mapa_columnas: dict[str, str] = {}
+        for campo_estandar, sinonimos in _SINONIMOS_COLUMNAS.items():
+            for sin in sinonimos:
+                if sin in nombres_en_archivo:
+                    mapa_columnas[campo_estandar] = nombres_en_archivo[sin]
+                    break
+
+        cat_fija = (
+            categoria_por_defecto.strip()
+            if categoria_por_defecto and categoria_por_defecto.strip()
+            else None
+        )
+
+        faltantes = set()
+        for col_req in ("codigo", "nombre", "talle", "precio_compra", "precio_venta"):
+            if col_req not in mapa_columnas:
+                faltantes.add(col_req)
+        if "categoria" not in mapa_columnas and not cat_fija:
+            faltantes.add("categoria")
+
         if faltantes:
             columnas_ordenadas = ", ".join(sorted(faltantes))
             raise ErrorFormatoArchivoInvalido(
@@ -282,7 +371,11 @@ class AnalizadorArchivosColeccion:
         for numero_fila, fila in enumerate(filas, start=2):
             codigo = (fila.get(mapa_columnas["codigo"]) or "").strip()
             nombre = (fila.get(mapa_columnas["nombre"]) or "").strip()
-            categoria_fila = (fila.get(mapa_columnas["categoria"]) or "").strip()
+            categoria_fila = (
+                (fila.get(mapa_columnas["categoria"]) or "").strip()
+                if "categoria" in mapa_columnas
+                else ""
+            )
             talle = (fila.get(mapa_columnas["talle"]) or "").strip()
             precio_compra_txt = (fila.get(mapa_columnas["precio_compra"]) or "").strip()
             precio_venta_txt = (fila.get(mapa_columnas["precio_venta"]) or "").strip()

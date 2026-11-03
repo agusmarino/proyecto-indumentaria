@@ -220,15 +220,22 @@ def test_login_primer_admin_y_visibilidad_por_rol(
 
     # 1. Crear primer Administrador desde DialogoInicioSesion
     dialogo = DialogoInicioSesion(contexto.gestion_usuarios)
+    assert dialogo.pestanas.count() == 2
+    assert dialogo.pestanas.tabText(1) == "Primer Administrador"
     dialogo.campo_admin_identificador.setText("admin")
     dialogo.campo_admin_nombre.setText("Ana Administradora")
     dialogo.campo_admin_clave.setText("ClaveAdmin123!")
     admin = dialogo.registrar_primer_administrador()
     assert admin is not None
     assert admin.rol == RolUsuario.ADMINISTRADOR
+    assert dialogo.pestanas.count() == 1
 
-    # Intentar registrar otro "primer administrador" sin actor debe fallar
+    # Intentar registrar otro "primer administrador" sin actor debe fallar y la pestana no se muestra
     dialogo2 = DialogoInicioSesion(contexto.gestion_usuarios)
+    assert dialogo2.pestanas.count() == 1
+    assert "Primer Administrador" not in [
+        dialogo2.pestanas.tabText(i) for i in range(dialogo2.pestanas.count())
+    ]
     dialogo2.campo_admin_identificador.setText("otro_admin")
     dialogo2.campo_admin_nombre.setText("Otro")
     dialogo2.campo_admin_clave.setText("Clave123!")

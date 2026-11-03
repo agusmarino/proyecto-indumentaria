@@ -80,3 +80,7 @@ class GestionUsuarios(Protocol):
         """Reactiva un usuario previamente desactivado."""
         ...
 
+    def existe_administrador(self) -> bool:
+        """Indica si existe al menos un usuario con rol Administrador registrado."""
+        ...
+

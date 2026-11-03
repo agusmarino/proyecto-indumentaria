@@ -615,3 +615,43 @@ def test_importar_coleccion_csv_y_extension_2a_archivo_invalido(
     with persistencia.sesion_lectura() as sesion:
         todos = list(sesion.scalars(select(Producto)).all())
         assert [p.codigo for p in todos] == ["JEAN-01%40"]
+
+
+def test_importar_coleccion_txt_tabulado_y_sinonimos(
+    entorno_catalogo: tuple[
+        ServicioCatalogo,
+        ServicioUsuarios,
+        DobleGestionStock,
+        ServicioPersistencia,
+        UUID,
+        UUID,
+    ],
+    tmp_path: Path,
+) -> None:
+    """Prueba que se acepten archivos .txt delimitados por tabulaciones (TSV) con sinonimos de columnas."""
+    servicio_catalogo, _, _, persistencia, admin_id, _ = entorno_catalogo
+
+    archivo_txt_tab = tmp_path / "catalogo_proveedor.txt"
+    archivo_txt_tab.write_text(
+        "Código\tDescripción\tTalla\tCosto\tPrecio\n"
+        "POL-01%M\tPOLERA LANA CUELLO ALTO\tM\t12000.00\t28000.00\n"
+        "POL-01%L\tPOLERA LANA CUELLO ALTO\tL\t12000.00\t28000.00\n",
+        encoding="utf-8",
+    )
+
+    resumen = servicio_catalogo.importar_coleccion(
+        archivo_txt_tab,
+        actor_id=admin_id,
+        categoria_por_defecto="Tejidos",
+    )
+
+    assert resumen.creados == 2
+    assert resumen.actualizados == 0
+    assert resumen.con_error == 0
+
+    prod_m = servicio_catalogo.obtener_producto("POL-01%M", actor_id=admin_id)
+    assert prod_m.nombre == "POLERA LANA CUELLO ALTO"
+    assert prod_m.categoria == "Tejidos"
+    assert prod_m.talle == "M"
+    assert prod_m.precio_compra == Decimal("12000.00")
+    assert prod_m.precio_venta == Decimal("28000.00")

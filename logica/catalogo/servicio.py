@@ -438,6 +438,7 @@ class ServicioCatalogo:
             creados = 0
             actualizados = 0
             ahora = _ahora_buenos_aires()
+            codigos_nuevos: set[str] = set()
 
             for reg in resultado_analisis.registros:
                 try:
@@ -458,7 +459,7 @@ class ServicioCatalogo:
                     continue
 
                 existente = sesion.get(Producto, codigo_val)
-                if existente is None:
+                if existente is None and codigo_val not in codigos_nuevos:
                     nuevo_prod = Producto(
                         codigo=codigo_val,
                         nombre=nombre_val,
@@ -476,29 +477,35 @@ class ServicioCatalogo:
                     )
                     nuevo_prod.stock = nuevo_stk
                     sesion.add_all([nuevo_prod, nuevo_stk])
-                    sesion.flush()
+                    codigos_nuevos.add(codigo_val)
                     creados += 1
                 else:
-                    existente.nombre = nombre_val
-                    existente.categoria = categoria_val
-                    existente.talle = talle_val
-                    existente.precio_compra = compra_val
-                    existente.precio_venta = venta_val
-                    existente.activo = True
-                    existente.actualizado_en = ahora
+                    if existente is None:
+                        existente = sesion.get(Producto, codigo_val)
+                    if existente is not None:
+                        existente.nombre = nombre_val
+                        existente.categoria = categoria_val
+                        existente.talle = talle_val
+                        existente.precio_compra = compra_val
+                        existente.precio_venta = venta_val
+                        existente.activo = True
+                        existente.actualizado_en = ahora
 
-                    stk_existente = sesion.get(Stock, codigo_val)
-                    if stk_existente is None:
-                        sesion.add(
-                            Stock(
-                                codigo_producto=codigo_val,
-                                cantidad=0,
-                                actualizado_en=ahora,
+                        stk_existente = sesion.get(Stock, codigo_val)
+                        if stk_existente is None:
+                            sesion.add(
+                                Stock(
+                                    codigo_producto=codigo_val,
+                                    cantidad=0,
+                                    actualizado_en=ahora,
+                                )
                             )
-                        )
-                    sesion.flush()
                     actualizados += 1
 
+                if (creados + actualizados) % 500 == 0:
+                    sesion.flush()
+
+            sesion.flush()
             return creados, actualizados
 
         if resultado_analisis.registros:
