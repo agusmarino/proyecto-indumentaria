@@ -34,7 +34,8 @@ def construir_config_alembic(url_bd: str) -> Config:
 
     cfg = Config()
     cfg.set_main_option("script_location", str(obtener_ruta_migraciones()))
-    cfg.set_main_option("sqlalchemy.url", url_bd)
+    # Escapar '%' como '%%' para evitar fallos de interpolacion en el ConfigParser interno de Alembic
+    cfg.set_main_option("sqlalchemy.url", url_bd.replace("%", "%%"))
     return cfg
 
 

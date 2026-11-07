@@ -1,5 +1,6 @@
 """Protocolos de la parte Catalogo de la Logica de negocio (Tabla 2.3 y CU 6.5, 6.6, 6.7)."""
 
+from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -83,6 +84,7 @@ class GestionCatalogo(Protocol):
         *,
         actor_id: UUID,
         categoria_por_defecto: str | None = None,
+        callback_progreso: Callable[[int, int], None] | None = None,
     ) -> ResumenImportacion:
         """Orquesta la importacion de una coleccion de proveedor (CU 6.6)."""
         ...
