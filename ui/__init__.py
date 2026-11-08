@@ -30,6 +30,7 @@ from ui.pantalla_ajustar_stock import PantallaAjustarStock
 from ui.pantalla_anular_venta import PantallaAnularVenta
 from ui.pantalla_cambio import PantallaRealizarCambio
 from ui.pantalla_cerrar_caja import PantallaCerrarCaja
+from ui.pantalla_configurar_arca import PantallaConfigurarARCA
 from ui.pantalla_consulta_catalogo import PantallaConsultarCatalogo
 from ui.pantalla_gestionar_productos import PantallaGestionarProductos
 from ui.pantalla_gestionar_promociones import PantallaGestionarPromociones
@@ -54,6 +55,7 @@ __all__ = [
     "PantallaAjustarStock",
     "PantallaAnularVenta",
     "PantallaCerrarCaja",
+    "PantallaConfigurarARCA",
     "PantallaConsultarCatalogo",
     "PantallaConsultarInformes",
     "PantallaGestionarProductos",

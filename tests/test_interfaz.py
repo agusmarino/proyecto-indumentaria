@@ -242,13 +242,14 @@ def test_login_primer_admin_y_visibilidad_por_rol(
     assert dialogo2.registrar_primer_administrador() is None
     assert dialogo2.ultimo_error != ""
 
-    # 2. Abrir VentanaPrincipal como Administrador: ve las 13 pantallas del sistema
+    # 2. Abrir VentanaPrincipal como Administrador: ve las 14 pantallas del sistema
     ventana = VentanaPrincipal(contexto, admin)
-    assert len(ventana.permisos_visibles) == 13
+    assert len(ventana.permisos_visibles) == 14
     assert Permiso.GESTIONAR_USUARIOS in ventana.permisos_visibles
     assert Permiso.GESTIONAR_PROMOCIONES in ventana.permisos_visibles
     assert Permiso.IMPORTAR_COLECCION in ventana.permisos_visibles
     assert Permiso.CONSULTAR_INFORMES in ventana.permisos_visibles
+    assert Permiso.CONFIGURAR_ARCA in ventana.permisos_visibles
 
     # 3. CU 6.13 Gestionar usuarios desde la pantalla
     assert ventana.ir_a_caso_de_uso(Permiso.GESTIONAR_USUARIOS) is True

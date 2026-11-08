@@ -48,6 +48,7 @@ class Permiso(StrEnum):
     GESTIONAR_PROMOCIONES = "gestionar_promociones"
     CONSULTAR_INFORMES = "consultar_informes"
     GESTIONAR_USUARIOS = "gestionar_usuarios"
+    CONFIGURAR_ARCA = "configurar_arca"
 
 
 PERMISOS_VENDEDOR: frozenset[Permiso] = frozenset(

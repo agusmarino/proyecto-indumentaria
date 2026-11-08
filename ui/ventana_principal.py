@@ -26,6 +26,7 @@ from ui.pantalla_ajustar_stock import PantallaAjustarStock
 from ui.pantalla_anular_venta import PantallaAnularVenta
 from ui.pantalla_cambio import PantallaRealizarCambio
 from ui.pantalla_cerrar_caja import PantallaCerrarCaja
+from ui.pantalla_configurar_arca import PantallaConfigurarARCA
 from ui.pantalla_consulta_catalogo import PantallaConsultarCatalogo
 from ui.pantalla_gestionar_productos import PantallaGestionarProductos
 from ui.pantalla_gestionar_promociones import PantallaGestionarPromociones
@@ -51,6 +52,7 @@ TITULOS_NAVEGACION: tuple[tuple[Permiso, str], ...] = (
     (Permiso.GESTIONAR_PROMOCIONES, "Gestionar promociones"),
     (Permiso.CONSULTAR_INFORMES, "Informes de ventas"),
     (Permiso.GESTIONAR_USUARIOS, "Gestionar usuarios"),
+    (Permiso.CONFIGURAR_ARCA, "Configuracion de ARCA y facturacion"),
 )
 
 SECCIONES_MENU: tuple[tuple[str, tuple[tuple[Permiso, str], ...]], ...] = (
@@ -80,6 +82,7 @@ SECCIONES_MENU: tuple[tuple[str, tuple[tuple[Permiso, str], ...]], ...] = (
             (Permiso.CONSULTAR_INFORMES, "📊  Informes de ventas"),
             (Permiso.GESTIONAR_PROMOCIONES, "🎁  Gestionar promociones"),
             (Permiso.GESTIONAR_USUARIOS, "👥  Gestionar usuarios"),
+            (Permiso.CONFIGURAR_ARCA, "🏛️  Configurar ARCA"),
         ),
     ),
 )
@@ -263,6 +266,9 @@ class VentanaPrincipal(QMainWindow):
         self.pantalla_gestionar_usuarios = PantallaGestionarUsuarios(
             self._contexto, self._usuario, self
         )
+        self.pantalla_configurar_arca = PantallaConfigurarARCA(
+            self._contexto, self._usuario, self
+        )
 
         mapa_pantallas: dict[Permiso, QWidget] = {
             Permiso.CONSULTAR_CATALOGO: self.pantalla_consulta_catalogo,
@@ -278,6 +284,7 @@ class VentanaPrincipal(QMainWindow):
             Permiso.GESTIONAR_PROMOCIONES: self.pantalla_gestionar_promociones,
             Permiso.CONSULTAR_INFORMES: self.pantalla_informes,
             Permiso.GESTIONAR_USUARIOS: self.pantalla_gestionar_usuarios,
+            Permiso.CONFIGURAR_ARCA: self.pantalla_configurar_arca,
         }
 
         # Registrar cada pantalla en la pila
@@ -396,6 +403,12 @@ class VentanaPrincipal(QMainWindow):
         self.pantalla_gestionar_promociones.promociones_actualizadas.connect(
             self._al_actualizar_promociones
         )
+        self.pantalla_configurar_arca.configuracion_guardada.connect(
+            self._al_guardar_configuracion_arca
+        )
+
+    def _al_guardar_configuracion_arca(self, _configuracion: object) -> None:
+        self.actualizar_estado_arca()
 
     def _al_actualizar_promociones(self, _promocion: object) -> None:
         self.pantalla_venta.cargar_promociones_vigentes()
@@ -415,6 +428,7 @@ class VentanaPrincipal(QMainWindow):
     def _al_actualizar_jornada_caja(self, jornada: DatosJornadaCaja) -> None:
         self.pantalla_informes.registrar_jornada_conocida(jornada.id)
         self.actualizar_estado_caja()
+        self.actualizar_estado_arca()
 
     def actualizar_estado_caja(self) -> None:
         """Consulta el estado de la jornada de caja y actualiza el badge informativo en la cabecera."""
@@ -437,6 +451,32 @@ class VentanaPrincipal(QMainWindow):
         if estilo is not None:
             estilo.unpolish(self.etiqueta_estado_caja)
             estilo.polish(self.etiqueta_estado_caja)
+
+    def actualizar_estado_arca(self) -> None:
+        """Actualiza el badge indicativo de estado de ARCA en la barra superior."""
+        cfg = getattr(self._contexto, "configuracion", None)
+        if cfg is None:
+            try:
+                cfg = cargar_configuracion(self._contexto.ruta_env)
+            except Exception:
+                cfg = None
+
+        if (
+            cfg is not None
+            and cfg.arca_cuit
+            and cfg.arca_ruta_certificado
+            and cfg.arca_ruta_certificado.is_file()
+            and cfg.arca_ruta_clave_privada
+            and cfg.arca_ruta_clave_privada.is_file()
+        ):
+            pto_vta = cfg.arca_punto_venta or 1
+            self.etiqueta_estado_arca.setText(
+                f"🏛️ ARCA: Homologación (Pto. {pto_vta})"
+            )
+        else:
+            self.etiqueta_estado_arca.setText(
+                "🏛️ ARCA: Homologación (Modo Simulado)"
+            )
 
     def cambiar_usuario(self, nuevo_usuario: DatosUsuario) -> None:
         """Actualiza el usuario autenticado en la ventana y en todas las pantallas."""
@@ -483,6 +523,7 @@ class VentanaPrincipal(QMainWindow):
             seccion_label.setVisible(visible)
 
         self.actualizar_estado_caja()
+        self.actualizar_estado_arca()
 
     def permiso_pantalla_actual(self) -> Permiso:
         """Devuelve el Permiso asociado a la pantalla actualmente visible."""

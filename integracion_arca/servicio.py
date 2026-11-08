@@ -3,8 +3,16 @@
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import logging
+from pathlib import Path
 
-from configuracion import ZONA_HORARIA
+from configuracion import (
+    ENTORNO_ARCA_HOMOLOGACION,
+    URL_WSAA_HOMOLOGACION,
+    URL_WSFEV1_HOMOLOGACION,
+    ZONA_HORARIA,
+    Configuracion,
+    obtener_directorio_datos_aplicacion,
+)
 from integracion_arca.errores import (
     ErrorAutenticacionARCA,
     ErrorComprobanteRechazadoARCA,
@@ -16,6 +24,7 @@ from integracion_arca.errores import (
 )
 from integracion_arca.modelos import (
     CODIGO_ALICUOTA_IVA_21_ARCA,
+    CODIGO_FACTURA_B_ARCA,
     CONDICION_IVA_CONSUMIDOR_FINAL_ID,
     DIVISOR_IVA_21,
     DOC_TIPO_CONSUMIDOR_FINAL,
@@ -506,3 +515,141 @@ class ServicioEmisionComprobantes:
                 "Una Factura B no debe incluir comprobante asociado."
             )
         return None
+
+
+def probar_conexion_arca(
+    cuit: str,
+    ruta_certificado: Path | str | None = None,
+    ruta_clave_privada: Path | str | None = None,
+    entorno: str = ENTORNO_ARCA_HOMOLOGACION,
+    punto_venta: int = 1,
+    url_wsaa: str | None = None,
+    url_wsfev1: str | None = None,
+    servicios_web_override: ServiciosWebARCA | None = None,
+) -> tuple[bool, str]:
+    """Prueba la conexion y autenticacion contra los servidores de ARCA.
+
+    Verifica el CUIT, la presencia y validez de los certificados digitales (.crt y .key),
+    solicita un Ticket de Acceso (WSAA) y consulta el ultimo comprobante en WSFEV1.
+    Devuelve (True, detalle_exito) o (False, detalle_error).
+    """
+    cuit_limpio = "".join(c for c in str(cuit) if c.isdigit())
+    if len(cuit_limpio) != 11:
+        return (
+            False,
+            f"El CUIT informado no es valido. Debe tener exactamente 11 digitos numericos (recibido: '{cuit}').",
+        )
+
+    if punto_venta <= 0:
+        return (
+            False,
+            f"El punto de venta debe ser un numero mayor a cero (recibido: {punto_venta}).",
+        )
+
+    if servicios_web_override is not None:
+        cliente = servicios_web_override
+    else:
+        if not ruta_certificado:
+            return False, "No se ha especificado el archivo de certificado digital (.crt)."
+        cert_p = Path(ruta_certificado)
+        if not cert_p.is_file():
+            return False, f"El archivo de certificado digital no existe en: '{cert_p}'."
+
+        if not ruta_clave_privada:
+            return False, "No se ha especificado el archivo de clave privada (.key)."
+        key_p = Path(ruta_clave_privada)
+        if not key_p.is_file():
+            return False, f"El archivo de clave privada no existe en: '{key_p}'."
+
+        from integracion_arca.cliente_ws import ClienteServiciosWebARCA
+
+        cliente = ClienteServiciosWebARCA(
+            cuit=cuit_limpio,
+            ruta_certificado=cert_p,
+            ruta_clave_privada=key_p,
+            entorno=entorno,
+            url_wsaa=url_wsaa or URL_WSAA_HOMOLOGACION,
+            url_wsfev1=url_wsfev1 or URL_WSFEV1_HOMOLOGACION,
+        )
+
+    try:
+        credenciales = cliente.autenticar(servicio="wsfe")
+        ultimo_comprobante = cliente.obtener_ultimo_comprobante_autorizado(
+            credenciales=credenciales,
+            punto_venta=punto_venta,
+            codigo_tipo_comprobante=CODIGO_FACTURA_B_ARCA,
+        )
+        expira_str = credenciales.expira_en.strftime("%d/%m/%Y %H:%M:%S")
+        return (
+            True,
+            (
+                "Conexión con ARCA establecida exitosamente.\n"
+                f"• CUIT: {cuit_limpio}\n"
+                f"• Entorno: {entorno.upper()}\n"
+                f"• Autenticación WSAA: Válida (expira {expira_str})\n"
+                f"• Punto de Venta {punto_venta}: Activo en WSFE (Última Factura B emitida: N° {ultimo_comprobante})"
+            ),
+        )
+    except Exception as exc:
+        logger.warning("Fallo en prueba de conexion con ARCA: %s", exc)
+        return (
+            False,
+            f"Fallo al conectar con ARCA: {exc}",
+        )
+
+
+def crear_emision_comprobantes_desde_configuracion(
+    configuracion: Configuracion,
+) -> ServicioEmisionComprobantes:
+    """Construye el proveedor de emision de comprobantes ARCA segun la configuracion provista."""
+    from integracion_arca.cliente_ws import ClienteServiciosWebARCA
+
+    punto_venta = configuracion.arca_punto_venta or 1
+    servicios_web: ServiciosWebARCA
+
+    cert_existe = (
+        configuracion.arca_ruta_certificado is not None
+        and configuracion.arca_ruta_certificado.is_file()
+    )
+    key_existe = (
+        configuracion.arca_ruta_clave_privada is not None
+        and configuracion.arca_ruta_clave_privada.is_file()
+    )
+
+    if configuracion.arca_cuit and cert_existe and key_existe:
+        assert configuracion.arca_ruta_certificado is not None
+        assert configuracion.arca_ruta_clave_privada is not None
+        ruta_cache_ta = (
+            obtener_directorio_datos_aplicacion()
+            / "certificados"
+            / "ta_wsfe_cache.xml"
+        )
+        servicios_web = ClienteServiciosWebARCA(
+            cuit=configuracion.arca_cuit,
+            ruta_certificado=configuracion.arca_ruta_certificado,
+            ruta_clave_privada=configuracion.arca_ruta_clave_privada,
+            entorno=configuracion.arca_entorno,
+            url_wsaa=configuracion.arca_url_wsaa,
+            url_wsfev1=configuracion.arca_url_wsfev1,
+            ruta_cache_ta=ruta_cache_ta,
+        )
+        logger.info(
+            "Cliente de servicios web de ARCA configurado en entorno '%s' (punto_venta=%d).",
+            configuracion.arca_entorno,
+            punto_venta,
+        )
+    else:
+        cuit_simulado = (
+            "".join(c for c in (configuracion.arca_cuit or "") if c.isdigit())
+            or "20304050609"
+        )
+        servicios_web = SimuladorServiciosWebARCA(cuit=cuit_simulado)
+        logger.info(
+            "Certificados de ARCA no configurados o ausentes; usando SimuladorServiciosWebARCA en homologacion."
+        )
+
+    return ServicioEmisionComprobantes(
+        servicios_web=servicios_web,
+        punto_venta_defecto=punto_venta,
+        monto_tope_sin_identificar=configuracion.arca_monto_tope_sin_identificar,
+    )

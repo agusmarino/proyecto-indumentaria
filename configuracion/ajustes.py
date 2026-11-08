@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 import os
 from pathlib import Path
+import shutil
 import sys
 from zoneinfo import ZoneInfo
 
@@ -117,16 +118,97 @@ def _resolver_ruta_archivo_config(valor_raw: str) -> Path | None:
     return ruta
 
 
-def cargar_configuracion(ruta_env: Path | str | None = None) -> Configuracion:
+def copiar_certificado_a_directorio_datos(
+    ruta_origen: Path | str,
+    nombre_destino: str | None = None,
+) -> Path:
+    """Copia un certificado (.crt) o clave privada (.key) al directorio de certificados del sistema.
+
+    Devuelve la ruta absoluta final del archivo copiado dentro de
+    %ProgramData%\\SistemaIndumentaria\\certificados\\.
+    """
+    origen = Path(ruta_origen).resolve()
+    if not origen.is_file():
+        raise FileNotFoundError(
+            f"No se encontro el archivo de certificado o clave en '{ruta_origen}'."
+        )
+
+    dir_certificados = obtener_directorio_datos_aplicacion() / "certificados"
+    dir_certificados.mkdir(parents=True, exist_ok=True)
+
+    nombre = nombre_destino.strip() if nombre_destino else origen.name
+    destino = dir_certificados / nombre
+
+    if origen != destino.resolve():
+        shutil.copyfile(origen, destino)
+
+    return destino
+
+
+def guardar_valores_env(
+    nuevos_valores: dict[str, str],
+    ruta_env: Path | str | None = None,
+) -> Path:
+    """Actualiza o agrega variables en el archivo .env conservando comentarios y formato previo.
+
+    Tambien actualiza os.environ para que las funciones del proceso reflejen los cambios inmediatamente.
+    """
+    if ruta_env is not None:
+        destino = Path(ruta_env)
+    else:
+        destino = resolver_ruta_env_por_defecto()
+        if destino is None:
+            destino = obtener_directorio_datos_aplicacion() / ".env"
+
+    destino.parent.mkdir(parents=True, exist_ok=True)
+
+    lineas_existentes: list[str] = []
+    if destino.is_file():
+        lineas_existentes = destino.read_text(encoding="utf-8").splitlines()
+
+    claves_pendientes = set(nuevos_valores.keys())
+    nuevas_lineas: list[str] = []
+
+    for linea in lineas_existentes:
+        linea_strip = linea.strip()
+        if linea_strip and not linea_strip.startswith("#") and "=" in linea:
+            clave = linea.split("=", 1)[0].strip()
+            if clave in nuevos_valores:
+                valor_nuevo = nuevos_valores[clave]
+                nuevas_lineas.append(f"{clave}={valor_nuevo}")
+                claves_pendientes.discard(clave)
+                continue
+        nuevas_lineas.append(linea)
+
+    if claves_pendientes:
+        if nuevas_lineas and nuevas_lineas[-1].strip() != "":
+            nuevas_lineas.append("")
+        for clave in sorted(claves_pendientes):
+            nuevas_lineas.append(f"{clave}={nuevos_valores[clave]}")
+
+    contenido_final = "\n".join(nuevas_lineas) + "\n"
+    destino.write_text(contenido_final, encoding="utf-8")
+
+    # Reflejar inmediatamente en el entorno del proceso actual
+    for clave, valor in nuevos_valores.items():
+        os.environ[clave] = valor
+
+    return destino
+
+
+def cargar_configuracion(
+    ruta_env: Path | str | None = None,
+    override: bool = False,
+) -> Configuracion:
     """Carga la configuracion desde variables de entorno o archivo .env."""
     if ruta_env is not None:
-        load_dotenv(dotenv_path=ruta_env, override=False)
+        load_dotenv(dotenv_path=ruta_env, override=override)
     else:
         ruta_detectada = resolver_ruta_env_por_defecto()
         if ruta_detectada is not None:
-            load_dotenv(dotenv_path=ruta_detectada, override=False)
+            load_dotenv(dotenv_path=ruta_detectada, override=override)
         else:
-            load_dotenv(override=False)
+            load_dotenv(override=override)
 
     valor_modo = os.getenv("MODO_BD", ModoBaseDatos.LOCAL.value).strip().lower()
     try:

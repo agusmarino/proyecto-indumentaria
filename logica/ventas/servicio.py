@@ -21,7 +21,7 @@ from acceso_datos import (
     Stock,
     Venta,
 )
-from configuracion import ZONA_HORARIA
+from configuracion import Configuracion, ZONA_HORARIA
 from integracion_arca import (
     DOC_TIPO_CONSUMIDOR_FINAL,
     ComprobanteAsociadoARCA,
@@ -543,6 +543,50 @@ class ServicioVentas:
         )
         self._ventas_en_curso: dict[UUID, _VentaEnCursoInterna] = {}
         self._cambios_en_curso: dict[UUID, _CambioEnCursoInterno] = {}
+
+    @property
+    def emision_comprobantes(self) -> EmisionComprobantes:
+        """Devuelve el proveedor de emision de comprobantes ARCA actualmente configurado."""
+        return self._emision_comprobantes
+
+    def configurar_emision_comprobantes(
+        self,
+        emision_comprobantes: EmisionComprobantes,
+    ) -> None:
+        """Permite actualizar el proveedor de emision de comprobantes ARCA en tiempo de ejecucion."""
+        self._emision_comprobantes = emision_comprobantes
+
+    def probar_conexion_arca(
+        self,
+        *,
+        cuit: str,
+        ruta_certificado: Path | str | None = None,
+        ruta_clave_privada: Path | str | None = None,
+        entorno: str = "homologacion",
+        punto_venta: int = 1,
+    ) -> tuple[bool, str]:
+        """Prueba la conexion y autorizacion con los servicios web de ARCA."""
+        from integracion_arca import probar_conexion_arca as _probar_arca
+
+        return _probar_arca(
+            cuit=cuit,
+            ruta_certificado=ruta_certificado,
+            ruta_clave_privada=ruta_clave_privada,
+            entorno=entorno,
+            punto_venta=punto_venta,
+        )
+
+    def reconfigurar_arca(
+        self,
+        configuracion: Configuracion,
+    ) -> None:
+        """Actualiza en caliente el proveedor de emision de comprobantes ARCA segun la configuracion."""
+        from integracion_arca import crear_emision_comprobantes_desde_configuracion
+
+        nuevo_proveedor = crear_emision_comprobantes_desde_configuracion(
+            configuracion
+        )
+        self._emision_comprobantes = nuevo_proveedor
 
     def iniciar_venta(
         self,

@@ -3,9 +3,10 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from uuid import UUID
 
-from configuracion import ZONA_HORARIA
+from configuracion import Configuracion, ZONA_HORARIA
 from logica.caja import GestionCaja, MedioPago
 from logica.catalogo import GestionCatalogo
 from logica.informes import ConsultaInformes, MedioPagoInforme, TipoMovimientoInforme
@@ -40,9 +41,9 @@ ETIQUETAS_TIPO_MOVIMIENTO: dict[str, str] = {
 }
 
 
-@dataclass(frozen=True)
+@dataclass
 class ContextoServiciosUI:
-    """Agrupa las seis interfaces de la Logica de negocio requeridas por la Interfaz de usuario."""
+    """Agrupa las seis interfaces de la Logica de negocio y la configuracion para la Interfaz de usuario."""
 
     gestion_usuarios: GestionUsuarios
     gestion_catalogo: GestionCatalogo
@@ -50,6 +51,8 @@ class ContextoServiciosUI:
     gestion_caja: GestionCaja
     gestion_ventas: GestionVentas
     consulta_informes: ConsultaInformes
+    configuracion: Configuracion | None = None
+    ruta_env: Path | None = None
 
 
 def formatear_moneda(importe: Decimal | None) -> str:
