@@ -588,6 +588,47 @@ class ServicioVentas:
         )
         self._emision_comprobantes = nuevo_proveedor
 
+    def reconfigurar_impresion(
+        self,
+        configuracion: Configuracion,
+    ) -> None:
+        """Actualiza en caliente el proveedor de impresion termica segun la configuracion."""
+        from logica.ventas.impresion import (
+            crear_proveedor_impresion_desde_configuracion,
+        )
+
+        self._impresion = crear_proveedor_impresion_desde_configuracion(
+            configuracion
+        )
+
+    def generar_vista_previa_ticket(
+        self,
+        *,
+        nombre_comercio: str,
+        razon_social: str,
+        cuit: str,
+        domicilio: str,
+        condicion_iva: str,
+        leyenda_pie: str,
+        ancho_columnas: int = 48,
+    ) -> str:
+        """Genera una vista previa del ticket termico con los datos comerciales ingresados."""
+        from logica.ventas.impresion import (
+            DatosComercioImpresion,
+            generar_vista_previa_ticket,
+        )
+
+        datos_comercio = DatosComercioImpresion(
+            nombre_comercio=nombre_comercio,
+            razon_social=razon_social,
+            cuit=cuit,
+            domicilio=domicilio,
+            condicion_iva=condicion_iva,
+            leyenda_pie=leyenda_pie,
+            ancho_columnas=ancho_columnas,
+        )
+        return generar_vista_previa_ticket(datos_comercio)
+
     def iniciar_venta(
         self,
         *,

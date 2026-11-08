@@ -52,7 +52,7 @@ TITULOS_NAVEGACION: tuple[tuple[Permiso, str], ...] = (
     (Permiso.GESTIONAR_PROMOCIONES, "Gestionar promociones"),
     (Permiso.CONSULTAR_INFORMES, "Informes de ventas"),
     (Permiso.GESTIONAR_USUARIOS, "Gestionar usuarios"),
-    (Permiso.CONFIGURAR_ARCA, "Configuracion de ARCA y facturacion"),
+    (Permiso.CONFIGURAR_ARCA, "Configuración del negocio y tickets"),
 )
 
 SECCIONES_MENU: tuple[tuple[str, tuple[tuple[Permiso, str], ...]], ...] = (
@@ -82,7 +82,7 @@ SECCIONES_MENU: tuple[tuple[str, tuple[tuple[Permiso, str], ...]], ...] = (
             (Permiso.CONSULTAR_INFORMES, "📊  Informes de ventas"),
             (Permiso.GESTIONAR_PROMOCIONES, "🎁  Gestionar promociones"),
             (Permiso.GESTIONAR_USUARIOS, "👥  Gestionar usuarios"),
-            (Permiso.CONFIGURAR_ARCA, "🏛️  Configurar ARCA"),
+            (Permiso.CONFIGURAR_ARCA, "⚙️  Configuración y Tickets"),
         ),
     ),
 )

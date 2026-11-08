@@ -47,6 +47,7 @@ from logica.ventas import (
     ImpresoraTermicaEscpos,
     Impresion,
     ServicioVentas,
+    crear_proveedor_impresion_desde_configuracion,
 )
 from ui import (
     ContextoServiciosUI,
@@ -83,23 +84,7 @@ def construir_emision_comprobantes(
 
 def construir_proveedor_impresion(configuracion: Configuracion) -> Impresion:
     """Construye el proveedor de impresion termica USB o el doble en memoria si no hay impresora configurada."""
-    if (
-        configuracion.impresora_usb_id_vendor is not None
-        and configuracion.impresora_usb_id_product is not None
-    ):
-        logger.info(
-            "Impresora termica USB configurada (vendor=0x%04x, product=0x%04x).",
-            configuracion.impresora_usb_id_vendor,
-            configuracion.impresora_usb_id_product,
-        )
-        return ImpresoraTermicaEscpos.desde_configuracion(configuracion)
-
-    logger.info(
-        "Impresora termica USB sin IDs configurados; usando proveedor en memoria (DobleImpresion)."
-    )
-    return DobleImpresion(
-        datos_comercio=DatosComercioImpresion.desde_configuracion(configuracion)
-    )
+    return crear_proveedor_impresion_desde_configuracion(configuracion)
 
 
 def construir_contexto_aplicacion(

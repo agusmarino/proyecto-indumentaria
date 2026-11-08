@@ -1,9 +1,10 @@
-"""Pantalla de configuracion de integracion con ARCA y datos comerciales."""
+"""Pantalla de configuracion del sistema: Datos del negocio para tickets e integracion con ARCA."""
 
 import logging
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QTabWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -41,7 +43,7 @@ logger = logging.getLogger("indumentaria.ui.configurar_arca")
 
 
 class PantallaConfigurarARCA(QWidget):
-    """Pantalla exclusiva del Administrador para configurar credenciales de ARCA y datos comerciales."""
+    """Pantalla exclusiva del Administrador para configurar datos del negocio para tickets y credenciales ARCA."""
 
     configuracion_guardada = Signal(object)
 
@@ -67,50 +69,175 @@ class PantallaConfigurarARCA(QWidget):
 
     def _construir_interfaz(self) -> None:
         diseno_principal = QVBoxLayout(self)
-        diseno_principal.setContentsMargins(10, 10, 10, 10)
+        diseno_principal.setContentsMargins(14, 12, 14, 12)
         diseno_principal.setSpacing(10)
 
-        # Encabezado
+        # Encabezado principal
         fila_cabecera = QHBoxLayout()
-        titulo = QLabel("Configuración de ARCA y Facturación Electrónica")
+        titulo = QLabel("Configuración del Sistema")
         estilizar_titulo_pantalla(titulo)
         fila_cabecera.addWidget(titulo)
         fila_cabecera.addStretch(1)
 
-        self.boton_restaurar = QPushButton("🔄 Restaurar valores", self)
+        self.boton_restaurar = QPushButton("🔄 Restaurar todos los valores", self)
         estilizar_boton(self.boton_restaurar, "secundario")
         self.boton_restaurar.clicked.connect(self.cargar_datos_actuales)
         fila_cabecera.addWidget(self.boton_restaurar)
         diseno_principal.addLayout(fila_cabecera)
 
         subtitulo = QLabel(
-            "Configure el CUIT del contribuyente, punto de venta, certificados digitales (.crt y .key) "
-            "y datos comerciales para la emisión de comprobantes fiscales.",
+            "Administre los datos del negocio que se imprimen en los tickets de venta y las credenciales fiscales de ARCA.",
             self,
         )
         subtitulo.setWordWrap(True)
-        subtitulo.setStyleSheet("color: #475569; font-size: 13px; margin-bottom: 4px;")
+        subtitulo.setStyleSheet("color: #475569; font-size: 13px; margin-bottom: 6px;")
         diseno_principal.addWidget(subtitulo)
 
-        # Area scrolleable para albergar cómodamente los formularios
-        area_scroll = QScrollArea(self)
+        # Contenedor de pestanas para organizar el menu de configuracion
+        self.pestanas = QTabWidget(self)
+        self.pestanas.setObjectName("pestanas_configuracion")
+
+        # Pestaña 1: Datos del Negocio e Impresión de Tickets
+        self.pestana_negocio = self._crear_pestana_negocio()
+        self.pestanas.addTab(self.pestana_negocio, "🧾  Datos del Negocio (Tickets)")
+
+        # Pestaña 2: Facturación Electrónica ARCA
+        self.pestana_arca = self._crear_pestana_arca()
+        self.pestanas.addTab(self.pestana_arca, "🏛️  Facturación Electrónica ARCA")
+
+        diseno_principal.addWidget(self.pestanas, stretch=1)
+
+    def _crear_pestana_negocio(self) -> QWidget:
+        """Construye la vista para editar los datos del negocio que se imprimen en los tickets."""
+        contenedor = QWidget()
+        diseno = QHBoxLayout(contenedor)
+        diseno.setContentsMargins(8, 10, 8, 8)
+        diseno.setSpacing(14)
+
+        # Panel izquierdo: Formulario de datos comerciales
+        panel_izquierdo = QWidget(contenedor)
+        diseno_form = QVBoxLayout(panel_izquierdo)
+        diseno_form.setContentsMargins(0, 0, 0, 0)
+        diseno_form.setSpacing(10)
+
+        grupo_datos = QGroupBox("Datos Comerciales para Tickets y Facturas", panel_izquierdo)
+        layout_form = QFormLayout(grupo_datos)
+        layout_form.setContentsMargins(14, 14, 14, 14)
+        layout_form.setSpacing(10)
+
+        self.campo_nombre_fantasia = QLineEdit(grupo_datos)
+        self.campo_nombre_fantasia.setPlaceholderText("Ej: TIENDA DE INDUMENTARIA")
+        self.campo_nombre_fantasia.textChanged.connect(self.actualizar_vista_previa_ticket)
+        layout_form.addRow("Nombre de Fantasía / Marca:", self.campo_nombre_fantasia)
+
+        self.campo_razon_social = QLineEdit(grupo_datos)
+        self.campo_razon_social.setPlaceholderText("Ej: Tienda de Indumentaria S.R.L.")
+        self.campo_razon_social.textChanged.connect(self.actualizar_vista_previa_ticket)
+        layout_form.addRow("Razón Social:", self.campo_razon_social)
+
+        self.campo_cuit_comercio = QLineEdit(grupo_datos)
+        self.campo_cuit_comercio.setPlaceholderText("Ej: 30-00000000-0 o 20-30405060-9")
+        self.campo_cuit_comercio.textChanged.connect(self.actualizar_vista_previa_ticket)
+        layout_form.addRow("CUIT Comercial:", self.campo_cuit_comercio)
+
+        self.campo_domicilio = QLineEdit(grupo_datos)
+        self.campo_domicilio.setPlaceholderText("Ej: Av. Santa Fe 1234, Local 5")
+        self.campo_domicilio.textChanged.connect(self.actualizar_vista_previa_ticket)
+        layout_form.addRow("Domicilio del Local:", self.campo_domicilio)
+
+        self.combo_condicion_iva = QComboBox(grupo_datos)
+        self.combo_condicion_iva.addItems([
+            "IVA Responsable Inscripto",
+            "Responsable Monotributo",
+            "IVA Exento",
+        ])
+        self.combo_condicion_iva.currentTextChanged.connect(self.actualizar_vista_previa_ticket)
+        layout_form.addRow("Condición frente al IVA:", self.combo_condicion_iva)
+
+        self.campo_leyenda_pie = QLineEdit(grupo_datos)
+        self.campo_leyenda_pie.setPlaceholderText(
+            "Ej: Gracias por su compra - Cambios dentro de los 30 días con etiqueta"
+        )
+        self.campo_leyenda_pie.textChanged.connect(self.actualizar_vista_previa_ticket)
+        layout_form.addRow("Leyenda al pie del ticket:", self.campo_leyenda_pie)
+
+        self.spin_ancho_columnas = QSpinBox(grupo_datos)
+        self.spin_ancho_columnas.setRange(24, 80)
+        self.spin_ancho_columnas.setValue(48)
+        self.spin_ancho_columnas.setSuffix(" columnas (Rollo 80mm)")
+        self.spin_ancho_columnas.valueChanged.connect(self.actualizar_vista_previa_ticket)
+        layout_form.addRow("Ancho de Impresión:", self.spin_ancho_columnas)
+
+        diseno_form.addWidget(grupo_datos)
+
+        fila_botones = QHBoxLayout()
+        self.boton_guardar_negocio = QPushButton("💾 Guardar datos del ticket", panel_izquierdo)
+        estilizar_boton(self.boton_guardar_negocio, "exito")
+        self.boton_guardar_negocio.clicked.connect(self.ejecutar_guardado_datos_negocio)
+
+        self.boton_restaurar_negocio = QPushButton("🔄 Descartar cambios", panel_izquierdo)
+        estilizar_boton(self.boton_restaurar_negocio, "secundario")
+        self.boton_restaurar_negocio.clicked.connect(self.cargar_datos_actuales)
+
+        fila_botones.addWidget(self.boton_guardar_negocio)
+        fila_botones.addWidget(self.boton_restaurar_negocio)
+        fila_botones.addStretch(1)
+        diseno_form.addLayout(fila_botones)
+
+        self.etiqueta_estado_negocio = QLabel("", panel_izquierdo)
+        self.etiqueta_estado_negocio.setWordWrap(True)
+        self.etiqueta_estado_negocio.setVisible(False)
+        diseno_form.addWidget(self.etiqueta_estado_negocio)
+
+        diseno_form.addStretch(1)
+        diseno.addWidget(panel_izquierdo, stretch=3)
+
+        # Panel derecho: Vista previa en vivo del ticket térmico
+        panel_derecho = QGroupBox("Vista Previa del Ticket (Rollo Térmico)", contenedor)
+        layout_preview = QVBoxLayout(panel_derecho)
+        layout_preview.setContentsMargins(12, 12, 12, 12)
+        layout_preview.setSpacing(8)
+
+        lbl_ayuda = QLabel(
+            "Simulación en tiempo real del comprobante impreso según los datos ingresados a la izquierda:",
+            panel_derecho,
+        )
+        lbl_ayuda.setStyleSheet("color: #64748B; font-size: 11px;")
+        lbl_ayuda.setWordWrap(True)
+        layout_preview.addWidget(lbl_ayuda)
+
+        self.vista_previa_ticket = QTextEdit(panel_derecho)
+        self.vista_previa_ticket.setReadOnly(True)
+        self.vista_previa_ticket.setFont(QFont("Courier New", 10))
+        self.vista_previa_ticket.setStyleSheet(
+            "background-color: #FAFAF9; color: #1C1917; border: 1.5px solid #E2E8F0; "
+            "border-radius: 8px; padding: 10px; line-height: 1.2;"
+        )
+        layout_preview.addWidget(self.vista_previa_ticket, stretch=1)
+
+        diseno.addWidget(panel_derecho, stretch=2)
+        return contenedor
+
+    def _crear_pestana_arca(self) -> QWidget:
+        """Construye la vista para configurar credenciales, certificados y conexión con ARCA."""
+        area_scroll = QScrollArea()
         area_scroll.setWidgetResizable(True)
         area_scroll.setFrameShape(QFrame.Shape.NoFrame)
 
-        contenedor_scroll = QWidget()
-        diseno_scroll = QVBoxLayout(contenedor_scroll)
-        diseno_scroll.setContentsMargins(4, 4, 4, 4)
-        diseno_scroll.setSpacing(14)
+        contenedor = QWidget()
+        diseno = QVBoxLayout(contenedor)
+        diseno.setContentsMargins(8, 10, 8, 8)
+        diseno.setSpacing(14)
 
-        # --- Grupo 1: Datos Fiscales ARCA ---
-        grupo_fiscal = QGroupBox("1. Identificación Fiscal y Punto de Venta en ARCA", contenedor_scroll)
+        # Grupo 1: Datos Fiscales ARCA
+        grupo_fiscal = QGroupBox("1. Identificación Fiscal y Punto de Venta en ARCA", contenedor)
         layout_fiscal = QFormLayout(grupo_fiscal)
         layout_fiscal.setContentsMargins(14, 14, 14, 14)
         layout_fiscal.setSpacing(10)
 
         self.campo_cuit = QLineEdit(grupo_fiscal)
         self.campo_cuit.setPlaceholderText("Ej: 20-30405060-9 o 20304050609")
-        layout_fiscal.addRow("CUIT del Titular / Comercio:", self.campo_cuit)
+        layout_fiscal.addRow("CUIT en ARCA (Contribuyente):", self.campo_cuit)
 
         self.spin_punto_venta = QSpinBox(grupo_fiscal)
         self.spin_punto_venta.setRange(1, 9999)
@@ -119,90 +246,58 @@ class PantallaConfigurarARCA(QWidget):
 
         self.combo_entorno = QComboBox(grupo_fiscal)
         self.combo_entorno.addItem("Homologación (Pruebas AFIP / ARCA)", ENTORNO_ARCA_HOMOLOGACION)
-        self.combo_entorno.setEnabled(False)  # Fijado a homologacion por normativa de la etapa
-        layout_fiscal.addRow("Entorno ARCA:", self.combo_entorno)
+        self.combo_entorno.setEnabled(False)
+        layout_fiscal.addRow("Entorno de Conexión:", self.combo_entorno)
 
-        diseno_scroll.addWidget(grupo_fiscal)
+        diseno.addWidget(grupo_fiscal)
 
-        # --- Grupo 2: Certificados Digitales ---
-        grupo_cert = QGroupBox("2. Certificados Digitales (Autenticación WSAA)", contenedor_scroll)
+        # Grupo 2: Certificados Digitales
+        grupo_cert = QGroupBox("2. Certificados Digitales (WSAA)", contenedor)
         layout_cert = QFormLayout(grupo_cert)
         layout_cert.setContentsMargins(14, 14, 14, 14)
         layout_cert.setSpacing(10)
 
         # Certificado .crt
-        contenedor_fila_cert = QWidget(grupo_cert)
-        fila_cert = QHBoxLayout(contenedor_fila_cert)
+        contenedor_cert = QWidget(grupo_cert)
+        fila_cert = QHBoxLayout(contenedor_cert)
         fila_cert.setContentsMargins(0, 0, 0, 0)
         fila_cert.setSpacing(8)
-        self.campo_cert = QLineEdit(contenedor_fila_cert)
+        self.campo_cert = QLineEdit(contenedor_cert)
         self.campo_cert.setPlaceholderText("Seleccione archivo de certificado (.crt / .pem)...")
-        self.boton_examinar_cert = QPushButton("Examinar...", contenedor_fila_cert)
+        self.boton_examinar_cert = QPushButton("Examinar...", contenedor_cert)
         estilizar_boton(self.boton_examinar_cert, "secundario")
         self.boton_examinar_cert.clicked.connect(self.seleccionar_archivo_certificado)
         fila_cert.addWidget(self.campo_cert, stretch=1)
         fila_cert.addWidget(self.boton_examinar_cert)
-        layout_cert.addRow("Certificado Digital (.crt):", contenedor_fila_cert)
+        layout_cert.addRow("Certificado Digital (.crt):", contenedor_cert)
 
         # Clave privada .key
-        contenedor_fila_key = QWidget(grupo_cert)
-        fila_key = QHBoxLayout(contenedor_fila_key)
+        contenedor_key = QWidget(grupo_cert)
+        fila_key = QHBoxLayout(contenedor_key)
         fila_key.setContentsMargins(0, 0, 0, 0)
         fila_key.setSpacing(8)
-        self.campo_key = QLineEdit(contenedor_fila_key)
+        self.campo_key = QLineEdit(contenedor_key)
         self.campo_key.setPlaceholderText("Seleccione archivo de clave privada (.key)...")
-        self.boton_examinar_key = QPushButton("Examinar...", contenedor_fila_key)
+        self.boton_examinar_key = QPushButton("Examinar...", contenedor_key)
         estilizar_boton(self.boton_examinar_key, "secundario")
         self.boton_examinar_key.clicked.connect(self.seleccionar_archivo_clave_privada)
         fila_key.addWidget(self.campo_key, stretch=1)
         fila_key.addWidget(self.boton_examinar_key)
-        layout_cert.addRow("Clave Privada (.key):", contenedor_fila_key)
+        layout_cert.addRow("Clave Privada (.key):", contenedor_key)
 
         ayuda_cert = QLabel(
-            "ℹ️  Al guardar, los archivos seleccionados se copiarán automáticamente a la carpeta segura "
-            f"de datos del sistema: {obtener_directorio_datos_aplicacion() / 'certificados'}",
+            "ℹ️  Al guardar, los certificados seleccionados se resguardarán en la carpeta de datos del sistema: "
+            f"{obtener_directorio_datos_aplicacion() / 'certificados'}",
             grupo_cert,
         )
         ayuda_cert.setWordWrap(True)
         ayuda_cert.setStyleSheet("color: #64748B; font-size: 12px; font-style: italic;")
         layout_cert.addRow("", ayuda_cert)
 
-        diseno_scroll.addWidget(grupo_cert)
+        diseno.addWidget(grupo_cert)
 
-        # --- Grupo 3: Datos Comerciales para Comprobantes ---
-        grupo_comercio = QGroupBox("3. Datos del Comercio para Encabezado de Comprobantes", contenedor_scroll)
-        layout_comercio = QFormLayout(grupo_comercio)
-        layout_comercio.setContentsMargins(14, 14, 14, 14)
-        layout_comercio.setSpacing(10)
-
-        self.campo_razon_social = QLineEdit(grupo_comercio)
-        self.campo_razon_social.setPlaceholderText("Ej: Tienda de Indumentaria S.R.L.")
-        layout_comercio.addRow("Razón Social:", self.campo_razon_social)
-
-        self.campo_nombre_fantasia = QLineEdit(grupo_comercio)
-        self.campo_nombre_fantasia.setPlaceholderText("Ej: TIENDA DE INDUMENTARIA")
-        layout_comercio.addRow("Nombre de Fantasía:", self.campo_nombre_fantasia)
-
-        self.campo_domicilio = QLineEdit(grupo_comercio)
-        self.campo_domicilio.setPlaceholderText("Ej: Av. Santa Fe 1234, CABA")
-        layout_comercio.addRow("Domicilio Comercial:", self.campo_domicilio)
-
-        self.combo_condicion_iva = QComboBox(grupo_comercio)
-        self.combo_condicion_iva.addItems([
-            "IVA Responsable Inscripto",
-            "Responsable Monotributo",
-            "IVA Exento",
-        ])
-        layout_comercio.addRow("Condición frente al IVA:", self.combo_condicion_iva)
-
-        self.campo_leyenda_pie = QLineEdit(grupo_comercio)
-        self.campo_leyenda_pie.setPlaceholderText("Ej: Gracias por su compra - Cambios dentro de los 30 días")
-        layout_comercio.addRow("Leyenda al pie del ticket:", self.campo_leyenda_pie)
-
-        diseno_scroll.addWidget(grupo_comercio)
-
-        # --- Grupo 4: Acciones y Diagnóstico ---
-        grupo_acciones = QGroupBox("4. Diagnóstico y Guardado", contenedor_scroll)
+        # Grupo 3: Diagnóstico y Guardado de ARCA
+        grupo_acciones = QGroupBox("3. Diagnóstico y Guardado de ARCA", contenedor)
         layout_acciones = QVBoxLayout(grupo_acciones)
         layout_acciones.setContentsMargins(14, 14, 14, 14)
         layout_acciones.setSpacing(10)
@@ -212,7 +307,7 @@ class PantallaConfigurarARCA(QWidget):
         estilizar_boton(self.boton_probar_conexion, "primario")
         self.boton_probar_conexion.clicked.connect(self.ejecutar_prueba_conexion)
 
-        self.boton_guardar = QPushButton("💾 Guardar configuración", grupo_acciones)
+        self.boton_guardar = QPushButton("💾 Guardar credenciales de ARCA", grupo_acciones)
         estilizar_boton(self.boton_guardar, "exito")
         self.boton_guardar.clicked.connect(self.ejecutar_guardado_configuracion)
 
@@ -228,21 +323,24 @@ class PantallaConfigurarARCA(QWidget):
 
         self.panel_diagnostico = QTextEdit(grupo_acciones)
         self.panel_diagnostico.setReadOnly(True)
-        self.panel_diagnostico.setPlaceholderText("El resultado del diagnóstico y prueba de conexión se mostrará aquí.")
-        self.panel_diagnostico.setMaximumHeight(140)
+        self.panel_diagnostico.setPlaceholderText(
+            "El resultado de la autenticación WSAA y consulta WSFE se mostrará aquí."
+        )
+        self.panel_diagnostico.setMaximumHeight(130)
         self.panel_diagnostico.setStyleSheet(
             "background-color: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 6px; "
             "font-family: monospace; font-size: 12px; padding: 6px;"
         )
         layout_acciones.addWidget(self.panel_diagnostico)
 
-        diseno_scroll.addWidget(grupo_acciones)
+        diseno.addWidget(grupo_acciones)
+        diseno.addStretch(1)
 
-        area_scroll.setWidget(contenedor_scroll)
-        diseno_principal.addWidget(area_scroll)
+        area_scroll.setWidget(contenedor)
+        return area_scroll
 
     def cargar_datos_actuales(self) -> None:
-        """Carga en los campos de la interfaz la configuración actualmente activa en el sistema."""
+        """Carga en los campos de ambas pestañas la configuración actualmente activa en el sistema."""
         cfg = self._contexto.configuracion
         if cfg is None:
             try:
@@ -251,6 +349,20 @@ class PantallaConfigurarARCA(QWidget):
                 logger.warning("No se pudo cargar la configuracion previa: %s", exc)
                 return
 
+        # Pestaña Datos del Negocio (Tickets)
+        self.campo_nombre_fantasia.setText(cfg.comercio_nombre)
+        self.campo_razon_social.setText(cfg.comercio_razon_social)
+        self.campo_cuit_comercio.setText(cfg.comercio_cuit or cfg.arca_cuit or "")
+        self.campo_domicilio.setText(cfg.comercio_domicilio)
+
+        idx_iva = self.combo_condicion_iva.findText(cfg.comercio_condicion_iva)
+        if idx_iva >= 0:
+            self.combo_condicion_iva.setCurrentIndex(idx_iva)
+
+        self.campo_leyenda_pie.setText(cfg.comercio_leyenda_pie)
+        self.spin_ancho_columnas.setValue(cfg.impresora_ancho_columnas or 48)
+
+        # Pestaña Facturación ARCA
         self.campo_cuit.setText(cfg.arca_cuit or cfg.comercio_cuit or "")
         self.spin_punto_venta.setValue(cfg.arca_punto_venta or 1)
 
@@ -261,17 +373,53 @@ class PantallaConfigurarARCA(QWidget):
         self.campo_cert.setText(str(cfg.arca_ruta_certificado) if cfg.arca_ruta_certificado else "")
         self.campo_key.setText(str(cfg.arca_ruta_clave_privada) if cfg.arca_ruta_clave_privada else "")
 
-        self.campo_razon_social.setText(cfg.comercio_razon_social)
-        self.campo_nombre_fantasia.setText(cfg.comercio_nombre)
-        self.campo_domicilio.setText(cfg.comercio_domicilio)
-
-        idx_iva = self.combo_condicion_iva.findText(cfg.comercio_condicion_iva)
-        if idx_iva >= 0:
-            self.combo_condicion_iva.setCurrentIndex(idx_iva)
-
-        self.campo_leyenda_pie.setText(cfg.comercio_leyenda_pie)
+        # Estados y previsualización
         self.etiqueta_estado.setVisible(False)
+        self.etiqueta_estado_negocio.setVisible(False)
         self.panel_diagnostico.clear()
+        self.actualizar_vista_previa_ticket()
+
+    def actualizar_vista_previa_ticket(self) -> None:
+        """Actualiza el cuadro de vista previa de ticket térmico en tiempo real."""
+        nombre_comercio = self.campo_nombre_fantasia.text().strip() or "TIENDA DE INDUMENTARIA"
+        razon_social = self.campo_razon_social.text().strip() or "Tienda de Indumentaria S.R.L."
+        cuit = self.campo_cuit_comercio.text().strip() or "30-00000000-0"
+        domicilio = self.campo_domicilio.text().strip() or "Local Comercial"
+        condicion_iva = self.combo_condicion_iva.currentText()
+        leyenda_pie = (
+            self.campo_leyenda_pie.text().strip()
+            or "Gracias por su compra - Cambios con etiqueta y comprobante"
+        )
+        ancho_columnas = self.spin_ancho_columnas.value()
+
+        try:
+            preview = self._contexto.gestion_ventas.generar_vista_previa_ticket(
+                nombre_comercio=nombre_comercio,
+                razon_social=razon_social,
+                cuit=cuit,
+                domicilio=domicilio,
+                condicion_iva=condicion_iva,
+                leyenda_pie=leyenda_pie,
+                ancho_columnas=ancho_columnas,
+            )
+            self.vista_previa_ticket.setText(preview)
+        except Exception:
+            sep = "=" * ancho_columnas
+            sep_guion = "-" * ancho_columnas
+            texto = (
+                f"{sep}\n"
+                f"{nombre_comercio.center(ancho_columnas)}\n"
+                f"{razon_social.center(ancho_columnas)}\n"
+                f"CUIT: {cuit}\n"
+                f"Domicilio: {domicilio}\n"
+                f"Cond. IVA: {condicion_iva}\n"
+                f"{sep_guion}\n"
+                f"{'TICKET DE VENTA (EJEMPLO)'.center(ancho_columnas)}\n"
+                f"{sep_guion}\n"
+                f"{leyenda_pie.center(ancho_columnas)}\n"
+                f"{sep}\n"
+            )
+            self.vista_previa_ticket.setText(texto)
 
     def seleccionar_archivo_certificado(self) -> None:
         """Abre un diálogo de selección para el archivo de certificado digital (.crt)."""
@@ -330,12 +478,79 @@ class PantallaConfigurarARCA(QWidget):
         self.etiqueta_estado.setVisible(True)
         return exito, mensaje
 
-    def ejecutar_guardado_configuracion(self) -> bool:
-        """Valida, copia certificados a la carpeta del sistema y persiste la configuración en .env."""
+    def ejecutar_guardado_datos_negocio(self) -> bool:
+        """Guarda exclusivamente los datos comerciales para la impresión de tickets."""
         self.ultimo_error = ""
         self.ultimo_mensaje = ""
 
-        # Verificar permisos del actor
+        try:
+            self._contexto.gestion_usuarios.exigir_permiso(
+                self._usuario.id, Permiso.CONFIGURAR_ARCA
+            )
+        except Exception as exc:
+            self.ultimo_error = f"Permiso denegado: {exc}"
+            mostrar_mensaje_estado(self.etiqueta_estado_negocio, self.ultimo_error, es_error=True)
+            self.etiqueta_estado_negocio.setVisible(True)
+            return False
+
+        nombre_fantasia = self.campo_nombre_fantasia.text().strip() or "TIENDA DE INDUMENTARIA"
+        razon_social = self.campo_razon_social.text().strip() or "Tienda de Indumentaria S.R.L."
+        cuit_raw = self.campo_cuit_comercio.text().strip()
+        domicilio = self.campo_domicilio.text().strip() or "Local Comercial"
+        condicion_iva = self.combo_condicion_iva.currentText()
+        leyenda_pie = (
+            self.campo_leyenda_pie.text().strip()
+            or "Gracias por su compra - Cambios con etiqueta y comprobante"
+        )
+        ancho_columnas = self.spin_ancho_columnas.value()
+
+        cuit_limpio = "".join(c for c in cuit_raw if c.isdigit())
+        cuit_formateado = (
+            f"{cuit_limpio[:2]}-{cuit_limpio[2:10]}-{cuit_limpio[10:]}"
+            if len(cuit_limpio) == 11
+            else (cuit_raw or "30-00000000-0")
+        )
+
+        nuevos_valores: dict[str, str] = {
+            "COMERCIO_NOMBRE": nombre_fantasia,
+            "COMERCIO_RAZON_SOCIAL": razon_social,
+            "COMERCIO_CUIT": cuit_formateado,
+            "COMERCIO_DOMICILIO": domicilio,
+            "COMERCIO_CONDICION_IVA": condicion_iva,
+            "COMERCIO_LEYENDA_PIE": leyenda_pie,
+            "IMPRESORA_ANCHO_COLUMNAS": str(ancho_columnas),
+        }
+
+        try:
+            ruta_env_guardada = guardar_valores_env(
+                nuevos_valores, ruta_env=self._contexto.ruta_env
+            )
+            nueva_config = cargar_configuracion(ruta_env=ruta_env_guardada, override=True)
+            self._contexto.configuracion = nueva_config
+
+            # Actualizar proveedor de impresion en tiempo de ejecucion
+            self._contexto.gestion_ventas.reconfigurar_impresion(nueva_config)
+
+            self.ultimo_mensaje = "Datos comerciales e impresión de tickets guardados y aplicados exitosamente."
+            mostrar_mensaje_estado(self.etiqueta_estado_negocio, self.ultimo_mensaje, es_error=False)
+            self.etiqueta_estado_negocio.setVisible(True)
+
+            self.configuracion_guardada.emit(nueva_config)
+            self.actualizar_vista_previa_ticket()
+            logger.info("Datos del negocio guardados exitosamente en %s", ruta_env_guardada)
+            return True
+        except Exception as exc:
+            logger.exception("Error al guardar datos comerciales del ticket")
+            self.ultimo_error = f"Error al guardar datos comerciales: {exc}"
+            mostrar_mensaje_estado(self.etiqueta_estado_negocio, self.ultimo_error, es_error=True)
+            self.etiqueta_estado_negocio.setVisible(True)
+            return False
+
+    def ejecutar_guardado_configuracion(self) -> bool:
+        """Valida, copia certificados y persiste tanto datos de ARCA como del negocio en .env."""
+        self.ultimo_error = ""
+        self.ultimo_mensaje = ""
+
         try:
             self._contexto.gestion_usuarios.exigir_permiso(
                 self._usuario.id, Permiso.CONFIGURAR_ARCA
@@ -363,7 +578,6 @@ class PantallaConfigurarARCA(QWidget):
             self.etiqueta_estado.setVisible(True)
             return False
 
-        # Copiar certificados a la carpeta segura de datos si se especificaron
         ruta_cert_str = self.campo_cert.text().strip()
         ruta_key_str = self.campo_key.text().strip()
 
@@ -405,18 +619,21 @@ class PantallaConfigurarARCA(QWidget):
 
         razon_social = self.campo_razon_social.text().strip() or "Tienda de Indumentaria S.R.L."
         nombre_fantasia = self.campo_nombre_fantasia.text().strip() or "TIENDA DE INDUMENTARIA"
+        cuit_comercio_raw = self.campo_cuit_comercio.text().strip()
         domicilio = self.campo_domicilio.text().strip() or "Local Comercial"
         condicion_iva = self.combo_condicion_iva.currentText()
         leyenda_pie = (
             self.campo_leyenda_pie.text().strip()
             or "Gracias por su compra - Cambios con etiqueta y comprobante"
         )
+        ancho_columnas = self.spin_ancho_columnas.value()
         entorno = self.combo_entorno.currentData() or ENTORNO_ARCA_HOMOLOGACION
 
-        cuit_formateado = (
-            f"{cuit_limpio[:2]}-{cuit_limpio[2:10]}-{cuit_limpio[10:]}"
-            if len(cuit_limpio) == 11
-            else cuit_limpio
+        cuit_comercio_limpio = "".join(c for c in cuit_comercio_raw if c.isdigit())
+        cuit_comercio_formateado = (
+            f"{cuit_comercio_limpio[:2]}-{cuit_comercio_limpio[2:10]}-{cuit_comercio_limpio[10:]}"
+            if len(cuit_comercio_limpio) == 11
+            else (cuit_comercio_raw or f"{cuit_limpio[:2]}-{cuit_limpio[2:10]}-{cuit_limpio[10:]}")
         )
 
         nuevos_valores: dict[str, str] = {
@@ -430,7 +647,8 @@ class PantallaConfigurarARCA(QWidget):
             "COMERCIO_DOMICILIO": domicilio,
             "COMERCIO_CONDICION_IVA": condicion_iva,
             "COMERCIO_LEYENDA_PIE": leyenda_pie,
-            "COMERCIO_CUIT": cuit_formateado,
+            "COMERCIO_CUIT": cuit_comercio_formateado,
+            "IMPRESORA_ANCHO_COLUMNAS": str(ancho_columnas),
         }
 
         try:
@@ -440,18 +658,20 @@ class PantallaConfigurarARCA(QWidget):
             nueva_config = cargar_configuracion(ruta_env=ruta_env_guardada, override=True)
             self._contexto.configuracion = nueva_config
 
-            # Recargar el servicio de emision de comprobantes en tiempo de ejecucion a traves de logica.ventas
+            # Recargar ARCA e impresion en tiempo de ejecucion
             self._contexto.gestion_ventas.reconfigurar_arca(nueva_config)
+            self._contexto.gestion_ventas.reconfigurar_impresion(nueva_config)
 
-            self.ultimo_mensaje = "Configuración de ARCA y datos comerciales guardados y aplicados exitosamente."
+            self.ultimo_mensaje = "Configuración del sistema guardada y aplicada exitosamente."
             mostrar_mensaje_estado(self.etiqueta_estado, self.ultimo_mensaje, es_error=False)
             self.etiqueta_estado.setVisible(True)
 
             self.configuracion_guardada.emit(nueva_config)
-            logger.info("Configuracion de ARCA guardada exitosamente en %s", ruta_env_guardada)
+            self.actualizar_vista_previa_ticket()
+            logger.info("Configuracion guardada exitosamente en %s", ruta_env_guardada)
             return True
         except Exception as exc:
-            logger.exception("Error al guardar la configuracion de ARCA")
+            logger.exception("Error al guardar la configuracion")
             self.ultimo_error = f"Error al guardar configuración: {exc}"
             mostrar_mensaje_estado(self.etiqueta_estado, self.ultimo_error, es_error=True)
             self.etiqueta_estado.setVisible(True)

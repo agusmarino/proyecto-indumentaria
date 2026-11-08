@@ -202,11 +202,12 @@ class DobleGestionUsuarios:
 
 
 class DobleGestionVentas:
-    """Doble de prueba para verificar reconfiguracion de emision de comprobantes."""
+    """Doble de prueba para verificar reconfiguracion de emision de comprobantes e impresion."""
 
     def __init__(self) -> None:
         self.proveedor_emision = DobleEmisionComprobantes()
         self.reconfigurado_con: object = None
+        self.reconfigurado_impresion_con: object = None
 
     def configurar_emision_comprobantes(self, emision: object) -> None:
         self.proveedor_emision = emision
@@ -231,6 +232,33 @@ class DobleGestionVentas:
     def reconfigurar_arca(self, configuracion: object) -> None:
         self.reconfigurado_con = configuracion
         self.proveedor_emision = DobleEmisionComprobantes()
+
+    def reconfigurar_impresion(self, configuracion: object) -> None:
+        self.reconfigurado_impresion_con = configuracion
+
+    def generar_vista_previa_ticket(
+        self,
+        *,
+        nombre_comercio: str,
+        razon_social: str,
+        cuit: str,
+        domicilio: str,
+        condicion_iva: str,
+        leyenda_pie: str,
+        ancho_columnas: int = 48,
+    ) -> str:
+        from logica.ventas.impresion import DatosComercioImpresion, generar_vista_previa_ticket
+
+        datos = DatosComercioImpresion(
+            nombre_comercio=nombre_comercio,
+            razon_social=razon_social,
+            cuit=cuit,
+            domicilio=domicilio,
+            condicion_iva=condicion_iva,
+            leyenda_pie=leyenda_pie,
+            ancho_columnas=ancho_columnas,
+        )
+        return generar_vista_previa_ticket(datos)
 
 
 def test_pantalla_configurar_arca_flujo_completo(
@@ -328,8 +356,9 @@ def test_pantalla_configurar_arca_flujo_completo(
     assert contexto.configuracion.arca_cuit == "20304050609"
     assert contexto.configuracion.arca_punto_venta == 3
 
-    # El proveedor de emision en Ventas fue reconfigurado en caliente
+    # El proveedor de emision en Ventas y de impresion fueron reconfigurados en caliente
     assert doble_ventas.proveedor_emision is not None
+    assert doble_ventas.reconfigurado_impresion_con is not None
 
 
 def test_pantalla_configurar_arca_restriccion_vendedor(
@@ -366,3 +395,123 @@ def test_pantalla_configurar_arca_restriccion_vendedor(
     resultado = pantalla.ejecutar_guardado_configuracion()
     assert resultado is False
     assert "Permiso denegado" in pantalla.ultimo_error
+
+    # Tampoco puede guardar datos comerciales
+    resultado_negocio = pantalla.ejecutar_guardado_datos_negocio()
+    assert resultado_negocio is False
+    assert "Permiso denegado" in pantalla.ultimo_error
+
+
+def test_pantalla_datos_negocio_edicion_y_guardado(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verifica la edicion de datos del negocio para tickets, la vista previa en vivo y el guardado."""
+    _ = qapp
+    monkeypatch.delenv("COMERCIO_NOMBRE", raising=False)
+    monkeypatch.delenv("COMERCIO_RAZON_SOCIAL", raising=False)
+    monkeypatch.delenv("COMERCIO_CUIT", raising=False)
+    monkeypatch.delenv("COMERCIO_DOMICILIO", raising=False)
+    monkeypatch.delenv("COMERCIO_CONDICION_IVA", raising=False)
+    monkeypatch.delenv("COMERCIO_LEYENDA_PIE", raising=False)
+    monkeypatch.delenv("IMPRESORA_ANCHO_COLUMNAS", raising=False)
+
+    dir_datos = tmp_path / "datos_app"
+    dir_datos.mkdir()
+    monkeypatch.setenv("INDUMENTARIA_DATOS_DIR", str(dir_datos))
+
+    archivo_env = dir_datos / ".env"
+    archivo_env.write_text(
+        "MODO_BD=local\n"
+        "COMERCIO_NOMBRE=BOUTIQUE CENTRAL\n"
+        "COMERCIO_RAZON_SOCIAL=Boutique Central S.A.\n"
+        "COMERCIO_CUIT=30-71234567-9\n"
+        "COMERCIO_DOMICILIO=Av. Corrientes 1000\n"
+        "COMERCIO_CONDICION_IVA=IVA Responsable Inscripto\n"
+        "COMERCIO_LEYENDA_PIE=Gracias por elegirnos\n"
+        "IMPRESORA_ANCHO_COLUMNAS=48\n",
+        encoding="utf-8",
+    )
+
+    from uuid import uuid4
+    admin = DatosUsuario(
+        id=uuid4(),
+        identificador="admin",
+        nombre="Administrador",
+        rol=RolUsuario.ADMINISTRADOR,
+        activo=True,
+        creado_en=datetime.now(tz=ZONA_HORARIA),
+    )
+
+    cfg_inicial = cargar_configuracion(ruta_env=archivo_env)
+    doble_ventas = DobleGestionVentas()
+    contexto = ContextoServiciosUI(
+        gestion_usuarios=DobleGestionUsuarios(es_admin=True),  # type: ignore[arg-type]
+        gestion_catalogo=None,  # type: ignore[arg-type]
+        gestion_stock=None,  # type: ignore[arg-type]
+        gestion_caja=None,  # type: ignore[arg-type]
+        gestion_ventas=doble_ventas,  # type: ignore[arg-type]
+        consulta_informes=None,  # type: ignore[arg-type]
+        configuracion=cfg_inicial,
+        ruta_env=archivo_env,
+    )
+
+    pantalla = PantallaConfigurarARCA(contexto, admin)
+
+    # 1. Verificar pestanas
+    assert pantalla.pestanas.count() == 2
+    assert "Datos del Negocio" in pantalla.pestanas.tabText(0)
+    assert "ARCA" in pantalla.pestanas.tabText(1)
+
+    # 2. Verificar que los campos iniciales del ticket se cargaron correctamente
+    assert pantalla.campo_nombre_fantasia.text() == "BOUTIQUE CENTRAL"
+    assert pantalla.campo_razon_social.text() == "Boutique Central S.A."
+    assert pantalla.campo_cuit_comercio.text() == "30-71234567-9"
+    assert pantalla.campo_domicilio.text() == "Av. Corrientes 1000"
+    assert pantalla.combo_condicion_iva.currentText() == "IVA Responsable Inscripto"
+    assert pantalla.campo_leyenda_pie.text() == "Gracias por elegirnos"
+    assert pantalla.spin_ancho_columnas.value() == 48
+
+    # 3. Verificar que la vista previa del ticket se genero con los datos iniciales
+    texto_preview = pantalla.vista_previa_ticket.toPlainText()
+    assert "BOUTIQUE CENTRAL" in texto_preview
+    assert "Boutique Central S.A." in texto_preview
+    assert "30-71234567-9" in texto_preview
+    assert "Gracias por elegirnos" in texto_preview
+
+    # 4. Modificar interactivamente los campos y comprobar actualizacion en vivo
+    pantalla.campo_nombre_fantasia.setText("MODA URBANA SHOP")
+    pantalla.campo_razon_social.setText("Moda Urbana S.R.L.")
+    pantalla.campo_cuit_comercio.setText("20334445556")
+    pantalla.campo_domicilio.setText("Peatonal Florida 500")
+    pantalla.combo_condicion_iva.setCurrentText("Responsable Monotributo")
+    pantalla.campo_leyenda_pie.setText("Cambios dentro de los 15 dias")
+    pantalla.spin_ancho_columnas.setValue(40)
+
+    texto_preview_actualizado = pantalla.vista_previa_ticket.toPlainText()
+    assert "MODA URBANA SHOP" in texto_preview_actualizado
+    assert "Moda Urbana S.R.L." in texto_preview_actualizado
+    assert "Peatonal Florida 500" in texto_preview_actualizado
+    assert "Responsable Monotributo" in texto_preview_actualizado
+    assert "Cambios dentro de los 15 dias" in texto_preview_actualizado
+
+    # 5. Guardar datos del negocio
+    guardado_ok = pantalla.ejecutar_guardado_datos_negocio()
+    assert guardado_ok is True
+    assert "exitosamente" in pantalla.ultimo_mensaje
+
+    # 6. Comprobar persistencia en .env
+    contenido_guardado = archivo_env.read_text(encoding="utf-8")
+    assert "COMERCIO_NOMBRE=MODA URBANA SHOP" in contenido_guardado
+    assert "COMERCIO_RAZON_SOCIAL=Moda Urbana S.R.L." in contenido_guardado
+    assert "COMERCIO_CUIT=20-33444555-6" in contenido_guardado
+    assert "COMERCIO_DOMICILIO=Peatonal Florida 500" in contenido_guardado
+    assert "COMERCIO_CONDICION_IVA=Responsable Monotributo" in contenido_guardado
+    assert "COMERCIO_LEYENDA_PIE=Cambios dentro de los 15 dias" in contenido_guardado
+    assert "IMPRESORA_ANCHO_COLUMNAS=40" in contenido_guardado
+
+    # 7. Comprobar contexto y reconfiguracion de impresion
+    assert contexto.configuracion is not None
+    assert contexto.configuracion.comercio_nombre == "MODA URBANA SHOP"
+    assert contexto.configuracion.comercio_razon_social == "Moda Urbana S.R.L."
+    assert contexto.configuracion.impresora_ancho_columnas == 40
+    assert doble_ventas.reconfigurado_impresion_con is not None

@@ -678,3 +678,59 @@ class DobleImpresion:
 
 
 assert isinstance(DobleImpresion(), Impresion)
+
+
+def crear_proveedor_impresion_desde_configuracion(
+    configuracion: Configuracion,
+) -> Impresion:
+    """Construye el proveedor de impresion termica USB o el doble en memoria segun la configuracion."""
+    if (
+        configuracion.impresora_usb_id_vendor is not None
+        and configuracion.impresora_usb_id_product is not None
+    ):
+        return ImpresoraTermicaEscpos.desde_configuracion(configuracion)
+    return DobleImpresion(
+        datos_comercio=DatosComercioImpresion.desde_configuracion(configuracion)
+    )
+
+
+def generar_vista_previa_ticket(
+    datos_comercio: DatosComercioImpresion,
+) -> str:
+    """Genera una representacion visual de ejemplo de ticket termico con los datos del comercio provistos."""
+    formateador = FormateadorComprobanteTermico(datos_comercio)
+    ancho = formateador.ancho_columnas
+    sep_doble = "=" * ancho
+    sep_simple = "-" * ancho
+
+    lineas: list[str] = [
+        sep_doble,
+        formateador._centrar(datos_comercio.nombre_comercio),
+        formateador._centrar(datos_comercio.razon_social),
+        formateador._dos_columnas("CUIT:", datos_comercio.cuit),
+        formateador._ajustar_linea(f"Domicilio: {datos_comercio.domicilio}"),
+        formateador._ajustar_linea(f"Cond. IVA: {datos_comercio.condicion_iva}"),
+        sep_simple,
+        formateador._centrar("TICKET DE VENTA (EJEMPLO)"),
+        sep_simple,
+        formateador._dos_columnas("Ticket Nro:", "0001-00000042"),
+        formateador._dos_columnas("Fecha:", "08/11/2026 15:30:00"),
+        formateador._dos_columnas("Receptor:", "Consumidor Final"),
+        sep_simple,
+        formateador._ajustar_linea("REM-001 Remera Estampada (M)"),
+        formateador._dos_columnas("  2 x $ 15.000,00", "$ 30.000,00"),
+        formateador._ajustar_linea("PAN-002 Jean Slim Fit (42)"),
+        formateador._dos_columnas("  1 x $ 45.000,00", "$ 45.000,00"),
+        sep_simple,
+        formateador._dos_columnas("TOTAL:", "$ 75.000,00"),
+        sep_simple,
+        formateador._ajustar_linea("Medios de pago:"),
+        formateador._dos_columnas("  Efectivo", "$ 30.000,00"),
+        formateador._dos_columnas("  Tarjeta Débito", "$ 45.000,00"),
+        sep_simple,
+    ]
+    for fragmento in formateador._dividir_texto(datos_comercio.leyenda_pie):
+        lineas.append(formateador._centrar(fragmento))
+    lineas.append(sep_doble)
+    return "\n".join(lineas)
+

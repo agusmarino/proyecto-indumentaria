@@ -438,5 +438,27 @@ class GestionVentas(Protocol):
         """Actualiza en caliente el proveedor de emision de comprobantes ARCA segun la configuracion."""
         ...
 
+    def reconfigurar_impresion(
+        self,
+        configuracion: Configuracion,
+    ) -> None:
+        """Actualiza en caliente el proveedor de impresion termica segun la configuracion."""
+        ...
+
+    def generar_vista_previa_ticket(
+        self,
+        *,
+        nombre_comercio: str,
+        razon_social: str,
+        cuit: str,
+        domicilio: str,
+        condicion_iva: str,
+        leyenda_pie: str,
+        ancho_columnas: int = 48,
+    ) -> str:
+        """Genera una vista previa del ticket termico con los datos comerciales ingresados."""
+        ...
+
+
 
 

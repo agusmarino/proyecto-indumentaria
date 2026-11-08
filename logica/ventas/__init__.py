@@ -52,6 +52,8 @@ from logica.ventas.impresion import (
     FormateadorComprobanteTermico,
     ImpresoraTermicaEscpos,
     crear_dispositivo_usb_escpos,
+    crear_proveedor_impresion_desde_configuracion,
+    generar_vista_previa_ticket,
 )
 from logica.ventas.protocolo import GestionVentas, Impresion
 from logica.ventas.servicio import (
@@ -111,4 +113,6 @@ __all__ = [
     "ServicioVentas",
     "TipoComprobanteVenta",
     "crear_dispositivo_usb_escpos",
+    "crear_proveedor_impresion_desde_configuracion",
+    "generar_vista_previa_ticket",
 ]
