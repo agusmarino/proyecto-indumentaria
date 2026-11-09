@@ -629,6 +629,38 @@ class ServicioVentas:
         )
         return generar_vista_previa_ticket(datos_comercio)
 
+    def probar_impresora_usb(
+        self,
+        *,
+        id_vendor: int,
+        id_product: int,
+        in_ep: int = 0x82,
+        out_ep: int = 0x01,
+    ) -> tuple[bool, str]:
+        """Prueba la conexion fisica USB con la ticketera termica."""
+        from logica.ventas.impresion import (
+            ErrorImpresionComprobante,
+            crear_dispositivo_usb_escpos,
+        )
+
+        try:
+            dispositivo = crear_dispositivo_usb_escpos(
+                id_vendor=id_vendor,
+                id_product=id_product,
+                in_ep=in_ep,
+                out_ep=out_ep,
+            )
+            if hasattr(dispositivo, "close"):
+                dispositivo.close()
+            return True, (
+                f"Impresora térmica USB conectada correctamente "
+                f"(Vendor: 0x{id_vendor:04x}, Product: 0x{id_product:04x})."
+            )
+        except ErrorImpresionComprobante as exc:
+            return False, str(exc)
+        except Exception as exc:
+            return False, f"Fallo al conectar con la impresora USB: {exc}"
+
     def iniciar_venta(
         self,
         *,

@@ -459,6 +459,17 @@ class GestionVentas(Protocol):
         """Genera una vista previa del ticket termico con los datos comerciales ingresados."""
         ...
 
+    def probar_impresora_usb(
+        self,
+        *,
+        id_vendor: int,
+        id_product: int,
+        in_ep: int = 0x82,
+        out_ep: int = 0x01,
+    ) -> tuple[bool, str]:
+        """Prueba la comunicacion con una impresora termica USB."""
+        ...
+
 
 
 

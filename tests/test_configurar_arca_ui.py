@@ -1,6 +1,7 @@
 """Pruebas para la pantalla de configuracion de ARCA y persistencia en .env."""
 
 from datetime import datetime, timedelta
+from decimal import Decimal
 import os
 from pathlib import Path
 import tempfile
@@ -260,6 +261,18 @@ class DobleGestionVentas:
         )
         return generar_vista_previa_ticket(datos)
 
+    def probar_impresora_usb(
+        self,
+        *,
+        id_vendor: int,
+        id_product: int,
+        in_ep: int = 0x82,
+        out_ep: int = 0x01,
+    ) -> tuple[bool, str]:
+        if id_vendor == 0x04B8 and id_product == 0x0E15:
+            return True, "Impresora térmica USB conectada correctamente (Vendor: 0x04b8, Product: 0x0e15)."
+        return False, f"Dispositivo USB no encontrado (Vendor: 0x{id_vendor:04x}, Product: 0x{id_product:04x})."
+
 
 def test_pantalla_configurar_arca_flujo_completo(
     qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -334,6 +347,7 @@ def test_pantalla_configurar_arca_flujo_completo(
     pantalla.spin_punto_venta.setValue(3)
     pantalla.campo_razon_social.setText("Tienda Renovada S.A.")
     pantalla.campo_domicilio.setText("Calle Falsa 123")
+    pantalla.campo_tope_sin_identificar.setText("344488.50")
 
     # 5. Guardar configuracion
     guardado_ok = pantalla.ejecutar_guardado_configuracion()
@@ -348,6 +362,7 @@ def test_pantalla_configurar_arca_flujo_completo(
     contenido_env = archivo_env.read_text(encoding="utf-8")
     assert "ARCA_CUIT=20304050609" in contenido_env
     assert "ARCA_PUNTO_VENTA=3" in contenido_env
+    assert "ARCA_MONTO_TOPE_SIN_IDENTIFICAR=344488.50" in contenido_env
     assert "COMERCIO_RAZON_SOCIAL=Tienda Renovada S.A." in contenido_env
     assert "COMERCIO_DOMICILIO=Calle Falsa 123" in contenido_env
 
@@ -355,6 +370,7 @@ def test_pantalla_configurar_arca_flujo_completo(
     assert contexto.configuracion is not None
     assert contexto.configuracion.arca_cuit == "20304050609"
     assert contexto.configuracion.arca_punto_venta == 3
+    assert contexto.configuracion.arca_monto_tope_sin_identificar == Decimal("344488.50")
 
     # El proveedor de emision en Ventas y de impresion fueron reconfigurados en caliente
     assert doble_ventas.proveedor_emision is not None
@@ -487,6 +503,17 @@ def test_pantalla_datos_negocio_edicion_y_guardado(
     pantalla.campo_leyenda_pie.setText("Cambios dentro de los 15 dias")
     pantalla.spin_ancho_columnas.setValue(40)
 
+    # 4b. Configurar ticketera termica USB y probar conexion
+    pantalla.combo_modo_impresion.setCurrentIndex(1)
+    pantalla.campo_usb_vendor.setText("0x04b8")
+    pantalla.campo_usb_product.setText("0x0e15")
+    pantalla.campo_usb_in_ep.setText("0x82")
+    pantalla.campo_usb_out_ep.setText("0x01")
+
+    exito_usb, msg_usb = pantalla.ejecutar_prueba_ticketera()
+    assert exito_usb is True
+    assert "0x04b8" in msg_usb
+
     texto_preview_actualizado = pantalla.vista_previa_ticket.toPlainText()
     assert "MODA URBANA SHOP" in texto_preview_actualizado
     assert "Moda Urbana S.R.L." in texto_preview_actualizado
@@ -508,10 +535,14 @@ def test_pantalla_datos_negocio_edicion_y_guardado(
     assert "COMERCIO_CONDICION_IVA=Responsable Monotributo" in contenido_guardado
     assert "COMERCIO_LEYENDA_PIE=Cambios dentro de los 15 dias" in contenido_guardado
     assert "IMPRESORA_ANCHO_COLUMNAS=40" in contenido_guardado
+    assert "IMPRESORA_USB_ID_VENDOR=0x04b8" in contenido_guardado
+    assert "IMPRESORA_USB_ID_PRODUCT=0x0e15" in contenido_guardado
 
     # 7. Comprobar contexto y reconfiguracion de impresion
     assert contexto.configuracion is not None
     assert contexto.configuracion.comercio_nombre == "MODA URBANA SHOP"
     assert contexto.configuracion.comercio_razon_social == "Moda Urbana S.R.L."
     assert contexto.configuracion.impresora_ancho_columnas == 40
+    assert contexto.configuracion.impresora_usb_id_vendor == 0x04B8
+    assert contexto.configuracion.impresora_usb_id_product == 0x0E15
     assert doble_ventas.reconfigurado_impresion_con is not None
