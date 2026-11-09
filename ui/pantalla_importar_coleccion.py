@@ -6,6 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QFileDialog,
     QFormLayout,
     QGroupBox,
@@ -145,16 +146,40 @@ class PantallaImportarColeccion(QWidget):
 
         cat_defecto = self.campo_categoria_defecto.text().strip() or None
 
+        self.boton_importar.setEnabled(False)
+        self.boton_examinar.setEnabled(False)
+        self.campo_ruta_archivo.setEnabled(False)
+        self.campo_categoria_defecto.setEnabled(False)
+        self.boton_importar.setText("Importando colección...")
+        self.etiqueta_estado.setText("Iniciando importación...")
+        app = QApplication.instance()
+        if app is not None:
+            app.processEvents()
+
+        def _actualizar_progreso(procesados: int, total: int) -> None:
+            self.etiqueta_estado.setText(f"Importando registros: {procesados} de {total}...")
+            if app is not None:
+                app.processEvents()
+
         try:
             resumen = self._contexto.gestion_catalogo.importar_coleccion(
                 Path(ruta_texto),
                 actor_id=self._usuario.id,
                 categoria_por_defecto=cat_defecto,
+                callback_progreso=_actualizar_progreso,
             )
         except Exception as exc:  # noqa: BLE001 - Informa errores de archivo/permisos sin importar importacion
             logger.warning("Rechazo de importacion de coleccion en UI: %s", exc)
             self._mostrar_error(str(exc))
             return None
+        finally:
+            self.boton_importar.setEnabled(True)
+            self.boton_examinar.setEnabled(True)
+            self.campo_ruta_archivo.setEnabled(True)
+            self.campo_categoria_defecto.setEnabled(True)
+            self.boton_importar.setText("Importar coleccion")
+            if app is not None:
+                app.processEvents()
 
         self.ultimo_resumen = resumen
         self.etiqueta_resumen.setText(

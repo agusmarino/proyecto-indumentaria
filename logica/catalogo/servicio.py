@@ -1,5 +1,6 @@
 """Implementacion del servicio de Catalogo (CU 6.5, 6.6 y 6.7)."""
 
+from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 import logging
@@ -423,6 +424,7 @@ class ServicioCatalogo:
         *,
         actor_id: UUID,
         categoria_por_defecto: str | None = None,
+        callback_progreso: Callable[[int, int], None] | None = None,
     ) -> ResumenImportacion:
         """Orquesta la importacion de una coleccion de proveedor (CU 6.6)."""
         self._gestion_usuarios.exigir_permiso(actor_id, Permiso.IMPORTAR_COLECCION)
@@ -440,7 +442,27 @@ class ServicioCatalogo:
             ahora = _ahora_buenos_aires()
             codigos_nuevos: set[str] = set()
 
-            for reg in resultado_analisis.registros:
+            total_registros = len(resultado_analisis.registros)
+
+            # Pre-cargar en lotes los productos existentes para evitar miles de consultas a la base de datos
+            codigos_unicos = list({
+                reg.codigo.strip()
+                for reg in resultado_analisis.registros
+                if reg.codigo and reg.codigo.strip()
+            })
+            existentes_map: dict[str, Producto] = {}
+            tamano_lote = 1000
+            for i in range(0, len(codigos_unicos), tamano_lote):
+                lote = codigos_unicos[i : i + tamano_lote]
+                consulta_existentes = (
+                    select(Producto)
+                    .options(joinedload(Producto.stock))
+                    .where(Producto.codigo.in_(lote))
+                )
+                for prod in sesion.scalars(consulta_existentes).unique().all():
+                    existentes_map[prod.codigo] = prod
+
+            for indice, reg in enumerate(resultado_analisis.registros, start=1):
                 try:
                     codigo_val = _normalizar_texto(reg.codigo, "codigo", 64)
                     nombre_val = _normalizar_texto(reg.nombre, "nombre", 200)
@@ -458,7 +480,7 @@ class ServicioCatalogo:
                     )
                     continue
 
-                existente = sesion.get(Producto, codigo_val)
+                existente = existentes_map.get(codigo_val)
                 if existente is None and codigo_val not in codigos_nuevos:
                     nuevo_prod = Producto(
                         codigo=codigo_val,
@@ -478,10 +500,11 @@ class ServicioCatalogo:
                     nuevo_prod.stock = nuevo_stk
                     sesion.add_all([nuevo_prod, nuevo_stk])
                     codigos_nuevos.add(codigo_val)
+                    existentes_map[codigo_val] = nuevo_prod
                     creados += 1
                 else:
                     if existente is None:
-                        existente = sesion.get(Producto, codigo_val)
+                        existente = existentes_map.get(codigo_val)
                     if existente is not None:
                         existente.nombre = nombre_val
                         existente.categoria = categoria_val
@@ -491,21 +514,24 @@ class ServicioCatalogo:
                         existente.activo = True
                         existente.actualizado_en = ahora
 
-                        stk_existente = sesion.get(Stock, codigo_val)
-                        if stk_existente is None:
-                            sesion.add(
-                                Stock(
-                                    codigo_producto=codigo_val,
-                                    cantidad=0,
-                                    actualizado_en=ahora,
-                                )
+                        if existente.stock is None:
+                            nuevo_stk = Stock(
+                                codigo_producto=codigo_val,
+                                cantidad=0,
+                                actualizado_en=ahora,
                             )
+                            existente.stock = nuevo_stk
+                            sesion.add(nuevo_stk)
                     actualizados += 1
 
                 if (creados + actualizados) % 500 == 0:
                     sesion.flush()
+                if callback_progreso is not None and indice % 500 == 0:
+                    callback_progreso(indice, total_registros)
 
             sesion.flush()
+            if callback_progreso is not None:
+                callback_progreso(total_registros, total_registros)
             return creados, actualizados
 
         if resultado_analisis.registros:

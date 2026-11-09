@@ -282,17 +282,20 @@ class ServicioPersistencia:
             if not pendientes:
                 return 0
 
-            for registro_cola in pendientes:
+            for indice, registro_cola in enumerate(pendientes, start=1):
                 _aplicar_instantanea_en_sesion(
                     sesion=sesion_nube,
                     tabla=registro_cola.tabla,
                     datos_json=registro_cola.datos_json,
                 )
-                sesion_nube.flush()
                 registro_cola.sincronizado = True
                 registro_cola.sincronizado_en = ahora_buenos_aires()
                 registro_cola.ultimo_error = None
                 sincronizados += 1
+                if indice % 200 == 0:
+                    sesion_nube.flush()
+
+            sesion_nube.flush()
 
             sesion_nube.commit()
             sesion_local.commit()
@@ -384,13 +387,15 @@ class ServicioPersistencia:
 
         sesion_local = self._bd_local.crear_sesion()
         try:
-            for inst in instantaneas:
+            for indice, inst in enumerate(instantaneas, start=1):
                 _aplicar_instantanea_en_sesion(
                     sesion=sesion_local,
                     tabla=inst.tabla,
                     datos_json=inst.datos_json,
                 )
-                sesion_local.flush()
+                if indice % 500 == 0:
+                    sesion_local.flush()
+            sesion_local.flush()
             sesion_local.commit()
         except Exception:
             sesion_local.rollback()
