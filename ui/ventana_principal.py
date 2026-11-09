@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from configuracion import cargar_configuracion
 from logica.caja import DatosJornadaCaja
 from logica.usuarios import DatosUsuario, Permiso
 from ui.autenticacion import DialogoInicioSesion
@@ -406,6 +407,31 @@ class VentanaPrincipal(QMainWindow):
         self.pantalla_configurar_arca.configuracion_guardada.connect(
             self._al_guardar_configuracion_arca
         )
+        self.pantalla_gestionar_productos.catalogo_actualizado.connect(
+            self._al_actualizar_catalogo_o_stock
+        )
+        self.pantalla_importar_coleccion.coleccion_importada.connect(
+            self._al_actualizar_catalogo_o_stock
+        )
+        self.pantalla_recepcion_mercaderia.recepcion_registrada.connect(
+            self._al_actualizar_catalogo_o_stock
+        )
+        self.pantalla_ajustar_stock.ajuste_registrado.connect(
+            self._al_actualizar_catalogo_o_stock
+        )
+        self.pantalla_venta.venta_confirmada.connect(
+            self._al_actualizar_catalogo_o_stock
+        )
+        self.pantalla_cambio.cambio_confirmado.connect(
+            self._al_actualizar_catalogo_o_stock
+        )
+        self.pantalla_anular_venta.venta_anulada.connect(
+            self._al_actualizar_catalogo_o_stock
+        )
+
+    def _al_actualizar_catalogo_o_stock(self, _evento: object) -> None:
+        self.pantalla_venta.actualizar_autocompletado_productos()
+        self.pantalla_cambio.actualizar_autocompletado_productos()
 
     def _al_guardar_configuracion_arca(self, _configuracion: object) -> None:
         self.actualizar_estado_arca()
@@ -491,6 +517,8 @@ class VentanaPrincipal(QMainWindow):
             self._usuario, self.permiso_pantalla_actual()
         ):
             self.ir_a_caso_de_uso(Permiso.CONSULTAR_CATALOGO)
+        else:
+            self._refrescar_pantalla_al_navegar(self.permiso_pantalla_actual())
         self.usuario_cambiado.emit(nuevo_usuario)
 
     def abrir_dialogo_cambio_sesion(self) -> DatosUsuario | None:
@@ -552,4 +580,37 @@ class VentanaPrincipal(QMainWindow):
         self.pila_pantallas.setCurrentWidget(pantalla)
         for p, boton in self.botones_navegacion.items():
             boton.setChecked(p == permiso)
+        self._refrescar_pantalla_al_navegar(permiso)
         return True
+
+    def _refrescar_pantalla_al_navegar(self, permiso: Permiso) -> None:
+        """Sincroniza el estado y listados de la pantalla activa al navegar hacia ella."""
+        try:
+            if permiso == Permiso.CONSULTAR_CATALOGO:
+                self.pantalla_consulta_catalogo.buscar_productos()
+            elif permiso == Permiso.GESTIONAR_PRODUCTOS:
+                self.pantalla_gestionar_productos.cargar_catalogo()
+            elif permiso == Permiso.GESTIONAR_USUARIOS:
+                self.pantalla_gestionar_usuarios.cargar_usuarios()
+            elif permiso == Permiso.GESTIONAR_PROMOCIONES:
+                self.pantalla_gestionar_promociones.cargar_promociones()
+            elif permiso == Permiso.ABRIR_CAJA:
+                self.pantalla_abrir_caja.refrescar_estado_caja()
+            elif permiso == Permiso.CERRAR_CAJA:
+                jornada = self._contexto.gestion_caja.obtener_jornada_abierta(
+                    actor_id=self._usuario.id
+                )
+                if jornada is not None and getattr(jornada, "abierta", False):
+                    self.pantalla_cerrar_caja.cargar_esperado_arqueo()
+            elif permiso == Permiso.REALIZAR_VENTA:
+                self.pantalla_venta.cargar_promociones_vigentes()
+                self.pantalla_venta.actualizar_autocompletado_productos()
+            elif permiso == Permiso.REALIZAR_CAMBIO:
+                self.pantalla_cambio.cargar_promociones_vigentes()
+                self.pantalla_cambio.actualizar_autocompletado_productos()
+        except Exception:
+            logger.debug(
+                "No se pudo refrescar automaticamente la pantalla '%s'.",
+                permiso.value,
+                exc_info=True,
+            )

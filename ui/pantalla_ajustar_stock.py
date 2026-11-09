@@ -104,10 +104,16 @@ class PantallaAjustarStock(QWidget):
         self.campo_cantidad_nueva.setPlaceholderText(
             "Nueva cantidad de stock (entero >= 0)"
         )
+        self.campo_cantidad_nueva.returnPressed.connect(
+            self._al_presionar_enter_cantidad_individual
+        )
 
         self.campo_motivo = QLineEdit(grupo_individual)
         self.campo_motivo.setPlaceholderText(
             "Motivo del ajuste (ej: Recuento fisico / Carga inicial)"
+        )
+        self.campo_motivo.returnPressed.connect(
+            self.confirmar_ajuste_individual
         )
 
         self.casilla_es_carga_inicial = QCheckBox(
@@ -143,12 +149,18 @@ class PantallaAjustarStock(QWidget):
         self.campo_lote_codigo = QLineEdit(grupo_lote)
         self.campo_lote_codigo.setPlaceholderText("Codigo de producto")
         self.campo_lote_codigo.returnPressed.connect(
-            self.agregar_item_carga_inicial
+            self._al_presionar_enter_lote_codigo
         )
         self.campo_lote_cantidad = QLineEdit(grupo_lote)
         self.campo_lote_cantidad.setPlaceholderText("Cantidad inicial")
+        self.campo_lote_cantidad.returnPressed.connect(
+            self.agregar_item_carga_inicial
+        )
         self.campo_lote_motivo = QLineEdit(grupo_lote)
         self.campo_lote_motivo.setText("Carga inicial")
+        self.campo_lote_motivo.returnPressed.connect(
+            self.agregar_item_carga_inicial
+        )
         self.boton_agregar_lote = QPushButton("Agregar a la lista", grupo_lote)
         estilizar_boton(self.boton_agregar_lote, "primario")
         self.boton_agregar_lote.clicked.connect(
@@ -242,9 +254,27 @@ class PantallaAjustarStock(QWidget):
         self.campo_cantidad_nueva.setFocus()
         return stock_actual
 
+    def _al_presionar_enter_cantidad_individual(self) -> None:
+        if (
+            not self.campo_motivo.text().strip()
+            and not self.casilla_es_carga_inicial.isChecked()
+        ):
+            self.campo_motivo.setFocus()
+            return
+        self.confirmar_ajuste_individual()
+
+    def _al_presionar_enter_lote_codigo(self) -> None:
+        codigo = normalizar_codigo_lector(self.campo_lote_codigo.text())
+        self.campo_lote_codigo.setText(codigo)
+        if not self.campo_lote_cantidad.text().strip():
+            self.campo_lote_cantidad.setFocus()
+            return
+        self.agregar_item_carga_inicial()
+
     def confirmar_ajuste_individual(self) -> DatosAjusteStock | None:
         """Pasos 4 y 5: Actualiza el stock y registra el ajuste."""
-        codigo = self.campo_codigo.text()
+        codigo = normalizar_codigo_lector(self.campo_codigo.text())
+        self.campo_codigo.setText(codigo)
         try:
             cantidad_nueva = parsear_entero(
                 self.campo_cantidad_nueva.text(), "cantidad_nueva"
@@ -312,6 +342,9 @@ class PantallaAjustarStock(QWidget):
         self.campo_lote_codigo.clear()
         self.campo_lote_cantidad.clear()
         self.campo_lote_codigo.setFocus()
+        self._mostrar_exito(
+            f"Producto '{codigo}' ({cantidad} u.) agregado al lote de carga inicial."
+        )
         return item
 
     def confirmar_carga_inicial_lote(self) -> list[DatosAjusteStock] | None:

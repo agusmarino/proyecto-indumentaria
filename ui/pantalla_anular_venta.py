@@ -1,5 +1,6 @@
 """Pantalla del caso de uso 6.10: Anular una venta."""
 
+from collections.abc import Callable
 import logging
 
 from PySide6.QtCore import Signal
@@ -37,6 +38,7 @@ from ui.contexto import (
     formatear_moneda,
     parsear_entero,
     parsear_uuid,
+    solicitar_confirmacion_accion,
 )
 from ui.estilos import (
     estilizar_boton,
@@ -64,6 +66,8 @@ class PantallaAnularVenta(QWidget):
         self._usuario = usuario
         self.venta_seleccionada: DatosVenta | None = None
         self.ultima_anulacion: DatosAnulacionVenta | None = None
+        self.confirmador_accion: Callable[[str, str], bool] | None = None
+        self.requerir_confirmacion_modal: bool = False
         self.ultimo_error: str = ""
         self.ultimo_mensaje: str = ""
 
@@ -226,6 +230,25 @@ class PantallaAnularVenta(QWidget):
         """Pasos 4 a 6: Confirma la anulacion de la venta seleccionada."""
         if self.venta_seleccionada is None:
             self._mostrar_error("Busque y seleccione una venta antes de anular.")
+            return None
+
+        comp = self.venta_seleccionada.comprobante
+        aviso_fiscal = (
+            "\nSe emitirá una Nota de Crédito B irreversible ante ARCA."
+            if str(comp.tipo_comprobante) == TipoComprobanteVenta.FACTURA_B.value
+            else ""
+        )
+        confirmado = solicitar_confirmacion_accion(
+            self,
+            "Confirmar anulación de venta",
+            f"¿Está seguro de que desea anular la venta Comprobante #{comp.numero_comprobante} "
+            f"por {formatear_moneda(self.venta_seleccionada.total)}?"
+            f"{aviso_fiscal}",
+            confirmador=self.confirmador_accion,
+            exigir_dialogo_modal=self.requerir_confirmacion_modal,
+        )
+        if not confirmado:
+            self._mostrar_exito("Anulación cancelada por el usuario.")
             return None
 
         self.grupo_contingencia_nc.setVisible(False)

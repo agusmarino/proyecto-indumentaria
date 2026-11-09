@@ -1,5 +1,6 @@
 """Pantalla del caso de uso 6.4: Cerrar caja y realizar arqueo por medio de pago."""
 
+from collections.abc import Callable
 from decimal import Decimal
 import logging
 
@@ -32,6 +33,7 @@ from ui.contexto import (
     etiqueta_medio_pago,
     formatear_moneda,
     parsear_decimal,
+    solicitar_confirmacion_accion,
 )
 from ui.estilos import (
     estilizar_boton,
@@ -60,6 +62,8 @@ class PantallaCerrarCaja(QWidget):
         self.esperados_actuales: dict[MedioPago, Decimal] = {}
         self.ultimo_resumen_arqueo: ResumenArqueoCaja | None = None
         self.ultima_jornada_cerrada: DatosJornadaCaja | None = None
+        self.confirmador_accion: Callable[[str, str], bool] | None = None
+        self.requerir_confirmacion_modal: bool = False
         self.ultimo_error: str = ""
         self.ultimo_mensaje: str = ""
 
@@ -235,6 +239,19 @@ class PantallaCerrarCaja(QWidget):
         """Confirma el cierre de la jornada actual y registra el arqueo (CU 6.4 pasos 5 y 6)."""
         montos = self._leer_montos_contados()
         if montos is None:
+            return None
+
+        total_contado = sum(montos.values(), Decimal("0.00"))
+        confirmado = solicitar_confirmacion_accion(
+            self,
+            "Confirmar cierre de caja",
+            f"¿Está seguro de que desea cerrar la jornada de caja actual "
+            f"(Total contado: {formatear_moneda(total_contado)})?",
+            confirmador=self.confirmador_accion,
+            exigir_dialogo_modal=self.requerir_confirmacion_modal,
+        )
+        if not confirmado:
+            self._mostrar_exito("Cierre de caja cancelado por el usuario.")
             return None
 
         try:

@@ -795,6 +795,109 @@ class ServicioVentas:
 
         return self._construir_datos_venta_en_curso(venta_interna)
 
+    def quitar_producto_de_venta(
+        self,
+        venta_id: UUID,
+        codigo_producto: str,
+        *,
+        actor_id: UUID,
+    ) -> DatosVentaEnCurso:
+        """Quita un renglon de producto de la venta en curso y recalcula el total."""
+        self._gestion_usuarios.exigir_permiso(actor_id, Permiso.REALIZAR_VENTA)
+        venta_interna = self._obtener_venta_interna(venta_id)
+        codigo_limpio = _normalizar_codigo(codigo_producto)
+
+        indice = next(
+            (
+                idx
+                for idx, r in enumerate(venta_interna.renglones)
+                if r.codigo_producto == codigo_limpio
+            ),
+            None,
+        )
+        if indice is None:
+            raise ErrorDatosVentaInvalidos(
+                f"El producto '{codigo_limpio}' no se encuentra en la venta en curso."
+            )
+
+        venta_interna.renglones.pop(indice)
+        if venta_interna.monto_descuento_global is not None:
+            subtotal_base = sum(
+                (r.precio_unitario_base * r.cantidad for r in venta_interna.renglones),
+                _CERO,
+            ).quantize(_CUANTIZACION_MONEDA)
+            if venta_interna.monto_descuento_global > subtotal_base:
+                venta_interna.monto_descuento_global = subtotal_base
+
+        return self._construir_datos_venta_en_curso(venta_interna)
+
+    def actualizar_cantidad_producto_en_venta(
+        self,
+        venta_id: UUID,
+        codigo_producto: str,
+        cantidad_nueva: int,
+        *,
+        actor_id: UUID,
+    ) -> DatosVentaEnCurso:
+        """Actualiza la cantidad de un renglon en la venta en curso (o lo quita si es 0) verificando stock."""
+        actor = self._gestion_usuarios.exigir_permiso(
+            actor_id, Permiso.REALIZAR_VENTA
+        )
+        venta_interna = self._obtener_venta_interna(venta_id)
+        codigo_limpio = _normalizar_codigo(codigo_producto)
+
+        if isinstance(cantidad_nueva, bool) or not isinstance(cantidad_nueva, int):
+            raise ErrorDatosVentaInvalidos(
+                "El campo 'cantidad_nueva' debe ser un numero entero."
+            )
+        if cantidad_nueva < 0:
+            raise ErrorDatosVentaInvalidos(
+                "El campo 'cantidad_nueva' no puede ser negativo."
+            )
+        if cantidad_nueva == 0:
+            return self.quitar_producto_de_venta(
+                venta_id, codigo_limpio, actor_id=actor_id
+            )
+
+        renglon_existente = next(
+            (r for r in venta_interna.renglones if r.codigo_producto == codigo_limpio),
+            None,
+        )
+        if renglon_existente is None:
+            raise ErrorDatosVentaInvalidos(
+                f"El producto '{codigo_limpio}' no se encuentra en la venta en curso."
+            )
+
+        try:
+            producto = self._gestion_catalogo.obtener_producto(
+                codigo_limpio, actor_id=actor_id
+            )
+        except (ErrorProductoNoEncontrado, ErrorDatosProductoInvalidos) as exc:
+            raise ErrorProductoNoDisponibleVenta(codigo_limpio) from exc
+
+        if not producto.activo:
+            raise ErrorProductoNoDisponibleVenta(codigo_limpio)
+
+        if producto.stock <= 0 or cantidad_nueva > producto.stock:
+            es_admin = actor.rol == RolUsuario.ADMINISTRADOR
+            raise ErrorStockInsuficienteVenta(
+                codigo_producto=codigo_limpio,
+                stock_disponible=producto.stock,
+                cantidad_solicitada=cantidad_nueva,
+                ofrece_ajuste_stock=es_admin,
+            )
+
+        renglon_existente.cantidad = cantidad_nueva
+        if venta_interna.monto_descuento_global is not None:
+            subtotal_base = sum(
+                (r.precio_unitario_base * r.cantidad for r in venta_interna.renglones),
+                _CERO,
+            ).quantize(_CUANTIZACION_MONEDA)
+            if venta_interna.monto_descuento_global > subtotal_base:
+                venta_interna.monto_descuento_global = subtotal_base
+
+        return self._construir_datos_venta_en_curso(venta_interna)
+
     def aplicar_descuento_venta(
         self,
         venta_id: UUID,
@@ -2150,6 +2253,97 @@ class ServicioVentas:
                 )
             )
 
+        return self._construir_datos_cambio_en_curso(cambio_interno)
+
+    def quitar_producto_de_cambio(
+        self,
+        cambio_id: UUID,
+        codigo_producto: str,
+        *,
+        actor_id: UUID,
+    ) -> DatosCambioEnCurso:
+        """Quita un renglon de prenda nueva del cambio en curso y recalcula la diferencia."""
+        self._gestion_usuarios.exigir_permiso(actor_id, Permiso.REALIZAR_CAMBIO)
+        cambio_interno = self._obtener_cambio_interno(cambio_id)
+        codigo_limpio = _normalizar_codigo(codigo_producto)
+
+        indice = next(
+            (
+                idx
+                for idx, r in enumerate(cambio_interno.renglones_nuevos)
+                if r.codigo_producto == codigo_limpio
+            ),
+            None,
+        )
+        if indice is None:
+            raise ErrorDatosVentaInvalidos(
+                f"El producto '{codigo_limpio}' no se encuentra entre las prendas nuevas del cambio."
+            )
+
+        cambio_interno.renglones_nuevos.pop(indice)
+        return self._construir_datos_cambio_en_curso(cambio_interno)
+
+    def actualizar_cantidad_producto_en_cambio(
+        self,
+        cambio_id: UUID,
+        codigo_producto: str,
+        cantidad_nueva: int,
+        *,
+        actor_id: UUID,
+    ) -> DatosCambioEnCurso:
+        """Actualiza la cantidad de una prenda nueva en el cambio en curso (o la quita si es 0) verificando stock."""
+        actor = self._gestion_usuarios.exigir_permiso(
+            actor_id, Permiso.REALIZAR_CAMBIO
+        )
+        cambio_interno = self._obtener_cambio_interno(cambio_id)
+        codigo_limpio = _normalizar_codigo(codigo_producto)
+
+        if isinstance(cantidad_nueva, bool) or not isinstance(cantidad_nueva, int):
+            raise ErrorDatosVentaInvalidos(
+                "El campo 'cantidad_nueva' debe ser un numero entero."
+            )
+        if cantidad_nueva < 0:
+            raise ErrorDatosVentaInvalidos(
+                "El campo 'cantidad_nueva' no puede ser negativo."
+            )
+        if cantidad_nueva == 0:
+            return self.quitar_producto_de_cambio(
+                cambio_id, codigo_limpio, actor_id=actor_id
+            )
+
+        renglon_existente = next(
+            (
+                r
+                for r in cambio_interno.renglones_nuevos
+                if r.codigo_producto == codigo_limpio
+            ),
+            None,
+        )
+        if renglon_existente is None:
+            raise ErrorDatosVentaInvalidos(
+                f"El producto '{codigo_limpio}' no se encuentra entre las prendas nuevas del cambio."
+            )
+
+        try:
+            producto = self._gestion_catalogo.obtener_producto(
+                codigo_limpio, actor_id=actor_id
+            )
+        except (ErrorProductoNoEncontrado, ErrorDatosProductoInvalidos) as exc:
+            raise ErrorProductoNoDisponibleVenta(codigo_limpio) from exc
+
+        if not producto.activo:
+            raise ErrorProductoNoDisponibleVenta(codigo_limpio)
+
+        if producto.stock <= 0 or cantidad_nueva > producto.stock:
+            es_admin = actor.rol == RolUsuario.ADMINISTRADOR
+            raise ErrorStockInsuficienteVenta(
+                codigo_producto=codigo_limpio,
+                stock_disponible=producto.stock,
+                cantidad_solicitada=cantidad_nueva,
+                ofrece_ajuste_stock=es_admin,
+            )
+
+        renglon_existente.cantidad = cantidad_nueva
         return self._construir_datos_cambio_en_curso(cambio_interno)
 
     def seleccionar_comprobante_cambio(

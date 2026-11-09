@@ -3,7 +3,8 @@
 from datetime import date, datetime
 import logging
 
-from PySide6.QtCore import QDate, Signal
+from PySide6.QtCore import QDate, Qt, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDateEdit,
@@ -69,6 +70,7 @@ class PantallaRegistrarRecepcion(QWidget):
         self.ultimo_mensaje: str = ""
 
         self._construir_interfaz()
+        self._configurar_atajos_teclado()
 
     def _construir_interfaz(self) -> None:
         diseno = QVBoxLayout(self)
@@ -178,14 +180,39 @@ class PantallaRegistrarRecepcion(QWidget):
         self.tabla_items.setEditTriggers(
             QAbstractItemView.EditTrigger.NoEditTriggers
         )
+        self.tabla_items.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
         self.tabla_items.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
         estilizar_tabla(self.tabla_items)
+        self.tabla_items.itemSelectionChanged.connect(
+            self._al_seleccionar_item_recepcion
+        )
         diseno.addWidget(self.tabla_items, stretch=1)
 
-        # Paso 5: Confirmar o cancelar recepcion
+        # Paso 5: Confirmar, editar renglon o cancelar recepcion
         fila_acciones = QHBoxLayout()
+        fila_acciones.addWidget(QLabel("Nueva cant. renglon:", self))
+        self.campo_editar_cantidad_recepcion = QSpinBox(self)
+        self.campo_editar_cantidad_recepcion.setMinimum(0)
+        self.campo_editar_cantidad_recepcion.setMaximum(99999)
+        self.campo_editar_cantidad_recepcion.setValue(1)
+        self.boton_cambiar_cantidad_recepcion = QPushButton(
+            "Cambiar cantidad", self
+        )
+        estilizar_boton(self.boton_cambiar_cantidad_recepcion, "secundario")
+        self.boton_cambiar_cantidad_recepcion.clicked.connect(
+            self.cambiar_cantidad_item_pendiente_seleccionado
+        )
+        self.boton_quitar_item_recepcion = QPushButton(
+            "Quitar ítem seleccionado (Supr)", self
+        )
+        estilizar_boton(self.boton_quitar_item_recepcion, "peligro")
+        self.boton_quitar_item_recepcion.clicked.connect(
+            self.quitar_item_pendiente_seleccionado
+        )
         self.boton_confirmar_recepcion = QPushButton(
             "Confirmar recepcion y sumar stock", self
         )
@@ -198,6 +225,9 @@ class PantallaRegistrarRecepcion(QWidget):
         )
         estilizar_boton(self.boton_cancelar_recepcion, "peligro")
         self.boton_cancelar_recepcion.clicked.connect(self.cancelar_recepcion)
+        fila_acciones.addWidget(self.campo_editar_cantidad_recepcion)
+        fila_acciones.addWidget(self.boton_cambiar_cantidad_recepcion)
+        fila_acciones.addWidget(self.boton_quitar_item_recepcion)
         fila_acciones.addStretch(1)
         fila_acciones.addWidget(self.boton_confirmar_recepcion)
         fila_acciones.addWidget(self.boton_cancelar_recepcion)
@@ -207,9 +237,109 @@ class PantallaRegistrarRecepcion(QWidget):
         self.etiqueta_estado.setWordWrap(True)
         diseno.addWidget(self.etiqueta_estado)
 
+    def _configurar_atajos_teclado(self) -> None:
+        """Registra atajos de teclado para eliminar renglones pendientes de la recepcion."""
+        self.atajo_supr = QShortcut(QKeySequence(Qt.Key.Key_Delete), self)
+        self.atajo_supr.activated.connect(
+            self.quitar_item_pendiente_seleccionado
+        )
+
+        self.atajo_backspace = QShortcut(
+            QKeySequence(Qt.Key.Key_Backspace), self.tabla_items
+        )
+        self.atajo_backspace.setContext(Qt.ShortcutContext.WidgetShortcut)
+        self.atajo_backspace.activated.connect(
+            self.quitar_item_pendiente_seleccionado
+        )
+
     def actualizar_usuario(self, usuario: DatosUsuario) -> None:
         """Actualiza el usuario activo en la pantalla."""
         self._usuario = usuario
+
+    def _al_seleccionar_item_recepcion(self) -> None:
+        filas = self.tabla_items.selectionModel().selectedRows()
+        if not filas:
+            return
+        indice = filas[0].row()
+        if 0 <= indice < len(self.items_pendientes):
+            self.campo_editar_cantidad_recepcion.setValue(
+                self.items_pendientes[indice].cantidad
+            )
+
+    def quitar_item_pendiente_seleccionado(self) -> ItemRecepcionEntrada | None:
+        """Quita individualmente el renglon seleccionado de la recepcion en curso."""
+        if not self.items_pendientes:
+            self._mostrar_error("No hay ítems cargados en la recepción.")
+            return None
+
+        filas = self.tabla_items.selectionModel().selectedRows()
+        if not filas:
+            fila_actual = self.tabla_items.currentRow()
+            if fila_actual < 0:
+                self._mostrar_error(
+                    "Seleccione un ítem de la tabla para quitarlo de la recepción."
+                )
+                return None
+            indice = fila_actual
+        else:
+            indice = filas[0].row()
+
+        if not (0 <= indice < len(self.items_pendientes)):
+            self._mostrar_error(
+                "Seleccione un ítem válido de la tabla para quitarlo."
+            )
+            return None
+
+        eliminado = self.items_pendientes.pop(indice)
+        self._descripciones_items.pop(indice)
+        self._refrescar_tabla_items()
+        self._mostrar_exito(
+            f"Ítem '{eliminado.codigo_producto}' quitado de la recepción."
+        )
+        return eliminado
+
+    def cambiar_cantidad_item_pendiente_seleccionado(
+        self,
+    ) -> ItemRecepcionEntrada | None:
+        """Actualiza la cantidad del renglon seleccionado en la recepcion (o lo quita si es 0)."""
+        if not self.items_pendientes:
+            self._mostrar_error("No hay ítems cargados en la recepción.")
+            return None
+
+        filas = self.tabla_items.selectionModel().selectedRows()
+        if not filas:
+            fila_actual = self.tabla_items.currentRow()
+            if fila_actual < 0:
+                self._mostrar_error(
+                    "Seleccione un ítem de la tabla para cambiar su cantidad."
+                )
+                return None
+            indice = fila_actual
+        else:
+            indice = filas[0].row()
+
+        if not (0 <= indice < len(self.items_pendientes)):
+            self._mostrar_error(
+                "Seleccione un ítem válido de la tabla para cambiar su cantidad."
+            )
+            return None
+
+        nueva_cantidad = int(self.campo_editar_cantidad_recepcion.value())
+        if nueva_cantidad <= 0:
+            return self.quitar_item_pendiente_seleccionado()
+
+        actual = self.items_pendientes[indice]
+        actualizado = ItemRecepcionEntrada(
+            codigo_producto=actual.codigo_producto,
+            cantidad=nueva_cantidad,
+            datos_alta=actual.datos_alta,
+        )
+        self.items_pendientes[indice] = actualizado
+        self._refrescar_tabla_items()
+        self._mostrar_exito(
+            f"Cantidad de '{actualizado.codigo_producto}' actualizada a {nueva_cantidad} u."
+        )
+        return actualizado
 
     def identificar_y_agregar_item(self) -> EstadoProductoRecepcion | None:
         """Paso 4: Identifica el producto por codigo; si no existe habilita Extension 4a."""
@@ -229,6 +359,40 @@ class PantallaRegistrarRecepcion(QWidget):
             return None
 
         if not estado.existe:
+            datos_alta_previos = next(
+                (
+                    it.datos_alta
+                    for it in self.items_pendientes
+                    if it.codigo_producto == estado.codigo
+                    and it.datos_alta is not None
+                ),
+                None,
+            )
+            if datos_alta_previos is not None:
+                self.codigo_pendiente_alta = None
+                self.grupo_alta_en_recepcion.setVisible(False)
+                item = ItemRecepcionEntrada(
+                    codigo_producto=estado.codigo,
+                    cantidad=cantidad,
+                    datos_alta=datos_alta_previos,
+                )
+                self.items_pendientes.append(item)
+                self._descripciones_items.append(
+                    (
+                        datos_alta_previos.nombre,
+                        datos_alta_previos.talle,
+                        f"Alta en el momento ({formatear_moneda(datos_alta_previos.precio_venta)})",
+                    )
+                )
+                self._refrescar_tabla_items()
+                self.campo_codigo_item.clear()
+                self.campo_cantidad_item.setValue(1)
+                self.campo_codigo_item.setFocus()
+                self._mostrar_exito(
+                    f"Producto nuevo '{estado.codigo}' ({datos_alta_previos.nombre}) agregado nuevamente ({cantidad} u.)."
+                )
+                return estado
+
             self.codigo_pendiente_alta = estado.codigo
             self.etiqueta_codigo_nuevo.setText(estado.codigo)
             self.grupo_alta_en_recepcion.setVisible(True)
@@ -239,6 +403,8 @@ class PantallaRegistrarRecepcion(QWidget):
             )
             return estado
 
+        self.codigo_pendiente_alta = None
+        self.grupo_alta_en_recepcion.setVisible(False)
         item = ItemRecepcionEntrada(
             codigo_producto=estado.codigo,
             cantidad=cantidad,
@@ -264,8 +430,8 @@ class PantallaRegistrarRecepcion(QWidget):
 
     def confirmar_item_con_datos_alta(self) -> ItemRecepcionEntrada | None:
         """Extension 4a: Agrega el item inexistente junto con sus DatosAltaProductoRecepcion."""
-        codigo = (
-            self.codigo_pendiente_alta or self.campo_codigo_item.text().strip()
+        codigo = normalizar_codigo_lector(
+            self.codigo_pendiente_alta or self.campo_codigo_item.text()
         )
         cantidad = int(self.campo_cantidad_item.value())
 

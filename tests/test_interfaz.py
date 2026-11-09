@@ -914,3 +914,542 @@ def test_rediseno_layout_general_navegacion_y_badges(
     assert "⚪ Caja Cerrada" in ventana.etiqueta_estado_caja.text()
 
 
+def test_usabilidad_flujos_y_casos_borde_ui(
+    qapp: QApplication,
+    entorno_ui: tuple[ContextoServiciosUI, DobleEmisionComprobantes, DobleImpresion],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifica las mejoras de usabilidad en navegacion automatica, documentos de comprador, recepcion, stock e informes."""
+    from integracion_arca import (
+        DOC_TIPO_CONSUMIDOR_FINAL,
+        DOC_TIPO_CUIT,
+        DOC_TIPO_DNI,
+    )
+
+    for var_arca in (
+        "ARCA_CUIT",
+        "ARCA_PUNTO_VENTA",
+        "ARCA_RUTA_CERTIFICADO",
+        "ARCA_RUTA_CLAVE_PRIVADA",
+    ):
+        monkeypatch.delenv(var_arca, raising=False)
+
+    contexto, _, _ = entorno_ui
+
+    admin = contexto.gestion_usuarios.crear_usuario(
+        "admin_ux", "Admin UX", "Admin123!", RolUsuario.ADMINISTRADOR
+    )
+    contexto.gestion_catalogo.crear_producto(
+        "UX-001",
+        "Remera UX",
+        "Remeras",
+        "M",
+        Decimal("5000.00"),
+        Decimal("10000.00"),
+        actor_id=admin.id,
+    )
+    contexto.gestion_catalogo.crear_producto(
+        "UX-002",
+        "Buzo UX",
+        "Buzos",
+        "L",
+        Decimal("10000.00"),
+        Decimal("20000.00"),
+        actor_id=admin.id,
+    )
+    contexto.gestion_stock.ajustar_stock(
+        "UX-001", 10, "Inicial UX", actor_id=admin.id, es_carga_inicial=True
+    )
+    contexto.gestion_stock.ajustar_stock(
+        "UX-002", 10, "Inicial UX", actor_id=admin.id, es_carga_inicial=True
+    )
+    contexto.gestion_ventas.crear_promocion(
+        nombre="3 cuotas UX",
+        cuotas=3,
+        porcentaje_recargo=Decimal("10.00"),
+        actor_id=admin.id,
+    )
+
+    # 1. Verificar carga de estado ARCA desde ruta_env cuando configuracion es None
+    cert_falso = tmp_path / "cert_ux.crt"
+    key_falsa = tmp_path / "key_ux.key"
+    cert_falso.write_text("CERT", encoding="utf-8")
+    key_falsa.write_text("KEY", encoding="utf-8")
+    env_ux = tmp_path / ".env.ux"
+    env_ux.write_text(
+        "MODO_BD=local\n"
+        f"ARCA_CUIT=20304050609\n"
+        f"ARCA_PUNTO_VENTA=4\n"
+        f"ARCA_RUTA_CERTIFICADO={cert_falso}\n"
+        f"ARCA_RUTA_CLAVE_PRIVADA={key_falsa}\n",
+        encoding="utf-8",
+    )
+    contexto.configuracion = None
+    contexto.ruta_env = env_ux
+
+    ventana = VentanaPrincipal(contexto, admin)
+    assert "Pto. 4" in ventana.etiqueta_estado_arca.text()
+
+    # 2. Al iniciar o navegar a Consultar Catalogo, Gestionar Productos, Usuarios, Promociones y Abrir Caja,
+    # los listados y estados se refrescan automaticamente sin exigir clic manual
+    assert ventana.pantalla_consulta_catalogo.tabla_productos.rowCount() == 2
+
+    ventana.ir_a_caso_de_uso(Permiso.GESTIONAR_PRODUCTOS)
+    assert ventana.pantalla_gestionar_productos.tabla_productos.rowCount() == 2
+
+    ventana.ir_a_caso_de_uso(Permiso.GESTIONAR_USUARIOS)
+    assert ventana.pantalla_gestionar_usuarios.tabla_usuarios.rowCount() == 1
+
+    ventana.ir_a_caso_de_uso(Permiso.GESTIONAR_PROMOCIONES)
+    assert ventana.pantalla_gestionar_promociones.tabla_promociones.rowCount() == 1
+
+    ventana.ir_a_caso_de_uso(Permiso.ABRIR_CAJA)
+    assert "Caja cerrada" in ventana.pantalla_abrir_caja.etiqueta_jornada_actual.text()
+    ventana.pantalla_abrir_caja.campo_monto_inicial.setText("2000.00")
+    ventana.pantalla_abrir_caja.ejecutar_apertura()
+
+    # 3. Venta: manejo de tipo/numero de documento, formato con puntos/guiones, limpieza tras confirmar y alerta de excedente
+    ventana.ir_a_caso_de_uso(Permiso.REALIZAR_VENTA)
+    p_ven = ventana.pantalla_venta
+    assert not p_ven.campo_doc_nro.isEnabled()
+    assert p_ven.campo_doc_nro.text() == "0"
+
+    p_ven.campo_codigo_producto.setText("UX-001")
+    p_ven.agregar_producto_desde_campo()
+    p_ven.activar_atajo_factura_b()
+
+    # Seleccionar DNI habilita el campo y limpia el "0"; si luego vuelve a Consumidor Final, restablece "0" y deshabilita
+    idx_dni = p_ven.combo_doc_tipo.findData(DOC_TIPO_DNI)
+    p_ven.combo_doc_tipo.setCurrentIndex(idx_dni)
+    assert p_ven.campo_doc_nro.isEnabled()
+    assert p_ven.campo_doc_nro.text() == ""
+    p_ven.campo_doc_nro.setText("30.405.060")
+
+    idx_cf = p_ven.combo_doc_tipo.findData(DOC_TIPO_CONSUMIDOR_FINAL)
+    p_ven.combo_doc_tipo.setCurrentIndex(idx_cf)
+    assert not p_ven.campo_doc_nro.isEnabled()
+    assert p_ven.campo_doc_nro.text() == "0"
+
+    # Seleccionar CUIT con guiones (20-30405060-9) -> se acepta sin error de entero
+    idx_cuit = p_ven.combo_doc_tipo.findData(DOC_TIPO_CUIT)
+    p_ven.combo_doc_tipo.setCurrentIndex(idx_cuit)
+    p_ven.campo_doc_nro.setText("20-30405060-9")
+
+    # Pagar $10000 y luego aplicar 10% de descuento con Enter -> muestra Excedente en el resumen
+    p_ven.activar_atajo_foco_pago()
+    p_ven.agregar_pago_desde_campo()
+    p_ven.campo_porcentaje_descuento.setText("10")
+    p_ven.campo_porcentaje_descuento.returnPressed.emit()
+    assert "Excedente:" in p_ven.etiqueta_resumen_totales.text()
+
+    # Ajustar pagos y confirmar venta -> controles de comprobante y documento vuelven al estado por defecto
+    p_ven.limpiar_pagos_venta()
+    p_ven.activar_atajo_foco_pago()
+    p_ven.agregar_pago_desde_campo()
+    venta_ux = p_ven.confirmar_venta_actual()
+    assert venta_ux is not None
+    assert p_ven.combo_comprobante.currentData() == TipoComprobanteVenta.TICKET_NO_FISCAL.value
+    assert p_ven.combo_doc_tipo.currentData() == DOC_TIPO_CONSUMIDOR_FINAL
+    assert p_ven.campo_doc_nro.text() == "0"
+    assert not p_ven.campo_doc_nro.isEnabled()
+
+    # 4. Recepcion de mercaderia: ocultar panel de alta si se escanea existente y reutilizar datos_alta si se repite codigo nuevo
+    ventana.ir_a_caso_de_uso(Permiso.REGISTRAR_RECEPCION)
+    p_rec = ventana.pantalla_recepcion_mercaderia
+    p_rec.campo_proveedor.setText("Proveedor UX")
+    p_rec.campo_numero_boleta.setText("BOL-UX-1")
+
+    p_rec.campo_codigo_item.setText("NUEVO-UX-99")
+    p_rec.campo_cantidad_item.setValue(2)
+    p_rec.identificar_y_agregar_item()
+    assert not p_rec.grupo_alta_en_recepcion.isHidden()
+
+    # Si antes de completar el alta escanea un producto existente, el panel de alta se oculta
+    p_rec.campo_codigo_item.setText("UX-001")
+    p_rec.campo_cantidad_item.setValue(3)
+    p_rec.identificar_y_agregar_item()
+    assert p_rec.grupo_alta_en_recepcion.isHidden()
+    assert len(p_rec.items_pendientes) == 1
+
+    # Ahora da de alta NUEVO-UX-99 y luego vuelve a escanear NUEVO-UX-99 en la misma recepcion -> reutiliza datos_alta
+    p_rec.campo_codigo_item.setText("NUEVO-UX-99")
+    p_rec.campo_cantidad_item.setValue(2)
+    p_rec.identificar_y_agregar_item()
+    p_rec.campo_alta_nombre.setText("Camisa Nueva UX")
+    p_rec.campo_alta_categoria.setText("Camisas")
+    p_rec.campo_alta_talle.setText("M")
+    p_rec.campo_alta_precio_compra.setText("7000.00")
+    p_rec.campo_alta_precio_venta.setText("15000.00")
+    p_rec.confirmar_item_con_datos_alta()
+    assert len(p_rec.items_pendientes) == 2
+
+    p_rec.campo_codigo_item.setText("NUEVO-UX-99")
+    p_rec.campo_cantidad_item.setValue(4)
+    p_rec.identificar_y_agregar_item()
+    assert p_rec.grupo_alta_en_recepcion.isHidden()
+    assert len(p_rec.items_pendientes) == 3
+    assert p_rec.items_pendientes[2].datos_alta is not None
+    assert p_rec.confirmar_recepcion() is not None
+
+    # 5. Ajustar stock: flujo con Enter en lote (codigo vacio de cantidad pasa foco sin error, Enter en cantidad agrega)
+    ventana.ir_a_caso_de_uso(Permiso.AJUSTAR_STOCK)
+    p_stk = ventana.pantalla_ajustar_stock
+    p_stk.ultimo_error = ""
+    p_stk.campo_lote_codigo.setText("\x02UX-002\x03\r\n")
+    p_stk.campo_lote_cantidad.clear()
+    p_stk.campo_lote_codigo.returnPressed.emit()
+    assert p_stk.campo_lote_codigo.text() == "UX-002"
+    assert p_stk.ultimo_error == ""
+    p_stk.campo_lote_cantidad.setText("12")
+    p_stk.campo_lote_cantidad.returnPressed.emit()
+    assert len(p_stk.items_carga_inicial) == 1
+
+    # 6. Informes: visibilidad dinamica de controles segun el tipo de periodo elegido
+    ventana.ir_a_caso_de_uso(Permiso.CONSULTAR_INFORMES)
+    p_inf = ventana.pantalla_informes
+    idx_jor = p_inf.combo_tipo_periodo.findData(TipoPeriodoInforme.JORNADA.value)
+    p_inf.combo_tipo_periodo.setCurrentIndex(idx_jor)
+    assert not p_inf.campo_jornada_id.isHidden()
+    assert p_inf.campo_fecha_referencia.isHidden()
+    assert p_inf.campo_anio.isHidden()
+
+    idx_sem = p_inf.combo_tipo_periodo.findData(TipoPeriodoInforme.SEMANAL.value)
+    p_inf.combo_tipo_periodo.setCurrentIndex(idx_sem)
+    assert p_inf.campo_jornada_id.isHidden()
+    assert not p_inf.campo_fecha_referencia.isHidden()
+    assert p_inf.campo_anio.isHidden()
+
+    idx_men = p_inf.combo_tipo_periodo.findData(TipoPeriodoInforme.MENSUAL.value)
+    p_inf.combo_tipo_periodo.setCurrentIndex(idx_men)
+    assert p_inf.campo_jornada_id.isHidden()
+    assert p_inf.campo_fecha_referencia.isHidden()
+    assert not p_inf.campo_anio.isHidden()
+    assert not p_inf.campo_mes.isHidden()
+
+    # 7. Navegar a Cerrar Caja con jornada abierta precarga automaticamente los totales esperados
+    ventana.ir_a_caso_de_uso(Permiso.CERRAR_CAJA)
+    assert len(ventana.pantalla_cerrar_caja.esperados_actuales) > 0
+
+
+def test_edicion_eliminacion_renglones_confirmaciones_y_autocompletado_ui(
+    qapp: QApplication,
+    entorno_ui: tuple[ContextoServiciosUI, object, list],
+) -> None:
+    """Verifica:
+    - Tarea 3: Eliminacion y edicion individual de renglones e importes de pago en Venta, Cambio y Recepcion.
+    - Tarea 4: Confirmacion antes de acciones destructivas (Desactivar producto, Anular venta y Cerrar caja).
+    - Tarea 5: QCompleter y busqueda rapida por nombre/talle en Venta y Cambio.
+    """
+    _ = qapp
+    contexto, _, _ = entorno_ui
+    admin = contexto.gestion_usuarios.crear_usuario(
+        "admin_tareas_ux",
+        "Admin Tareas UX",
+        "Admin123!",
+        RolUsuario.ADMINISTRADOR,
+    )
+    ventana = VentanaPrincipal(contexto, admin)
+
+    # Preparar catalogo con varios productos y stock
+    contexto.gestion_catalogo.crear_producto(
+        codigo="REM-ALG-S",
+        nombre="Remera Algodon Peinado",
+        categoria="Remeras",
+        talle="S",
+        precio_compra=Decimal("4000.00"),
+        precio_venta=Decimal("10000.00"),
+        actor_id=admin.id,
+    )
+    contexto.gestion_catalogo.crear_producto(
+        codigo="REM-ALG-M",
+        nombre="Remera Algodon Peinado",
+        categoria="Remeras",
+        talle="M",
+        precio_compra=Decimal("4000.00"),
+        precio_venta=Decimal("10000.00"),
+        actor_id=admin.id,
+    )
+    contexto.gestion_catalogo.crear_producto(
+        codigo="JEAN-AZ-42",
+        nombre="Jean Clasico Azul",
+        categoria="Pantalones",
+        talle="42",
+        precio_compra=Decimal("12000.00"),
+        precio_venta=Decimal("25000.00"),
+        actor_id=admin.id,
+    )
+    contexto.gestion_catalogo.crear_producto(
+        codigo="CAM-INV-L",
+        nombre="Campera Invierno Abrigo",
+        categoria="Camperas",
+        talle="L",
+        precio_compra=Decimal("20000.00"),
+        precio_venta=Decimal("40000.00"),
+        actor_id=admin.id,
+    )
+    for cod_stk in ("REM-ALG-S", "REM-ALG-M", "JEAN-AZ-42", "CAM-INV-L"):
+        contexto.gestion_stock.ajustar_stock(
+            cod_stk,
+            10,
+            "Inicial tareas UX",
+            actor_id=admin.id,
+            es_carga_inicial=True,
+        )
+
+    # Abrir caja
+    ventana.ir_a_caso_de_uso(Permiso.ABRIR_CAJA)
+    ventana.pantalla_abrir_caja.campo_monto_inicial.setText("5000.00")
+    assert ventana.pantalla_abrir_caja.ejecutar_apertura() is not None
+
+    # =========================================================================
+    # TAREA 5 + TAREA 3 en PantallaRealizarVenta
+    # =========================================================================
+    ventana.ir_a_caso_de_uso(Permiso.REALIZAR_VENTA)
+    p_ven = ventana.pantalla_venta
+
+    # Verificar que el QCompleter esta configurado con los 4 productos activos
+    completer_venta = p_ven.campo_codigo_producto.completer()
+    assert completer_venta is not None
+    assert completer_venta.model().rowCount() == 4
+
+    # Buscar producto escribiendo nombre + talle ("Remera Algodon Peinado M") sin saber el codigo
+    p_ven.campo_codigo_producto.setText("Remera Algodon Peinado M")
+    p_ven.campo_cantidad.setValue(1)
+    venta_curso = p_ven.agregar_producto_desde_campo()
+    assert venta_curso is not None
+    assert len(venta_curso.items) == 1
+    assert venta_curso.items[0].codigo_producto == "REM-ALG-M"
+
+    # Buscar producto seleccionando texto de sugerencia de QCompleter ("JEAN-AZ-42 | Jean Clasico Azul...")
+    p_ven.campo_codigo_producto.setText(
+        "JEAN-AZ-42 | Jean Clasico Azul (Talle 42) - $ 25000.00 [Stock: 10]"
+    )
+    p_ven.campo_cantidad.setValue(2)
+    venta_curso = p_ven.agregar_producto_desde_campo()
+    assert venta_curso is not None
+    assert len(venta_curso.items) == 2
+
+    # Buscar tercer producto por su nombre unico ("Campera Invierno Abrigo")
+    p_ven.campo_codigo_producto.setText("Campera Invierno Abrigo")
+    p_ven.campo_cantidad.setValue(1)
+    venta_curso = p_ven.agregar_producto_desde_campo()
+    assert venta_curso is not None
+    assert len(venta_curso.items) == 3
+    assert venta_curso.total == Decimal("100000.00")
+
+    # Tarea 3 en Venta: Quitar el item equivocado (fila 2: CAM-INV-L) sin cancelar toda la venta
+    p_ven.tabla_items.selectRow(2)
+    venta_curso = p_ven.quitar_item_seleccionado()
+    assert venta_curso is not None
+    assert len(venta_curso.items) == 2
+    assert [i.codigo_producto for i in venta_curso.items] == [
+        "REM-ALG-M",
+        "JEAN-AZ-42",
+    ]
+    assert venta_curso.total == Decimal("60000.00")
+
+    # Tarea 3 en Venta: Editar la cantidad de JEAN-AZ-42 (fila 1) de 2 a 1 unidad
+    p_ven.tabla_items.selectRow(1)
+    assert p_ven.campo_editar_cantidad_item.value() == 2
+    p_ven.campo_editar_cantidad_item.setValue(1)
+    venta_curso = p_ven.cambiar_cantidad_item_seleccionado()
+    assert venta_curso is not None
+    assert venta_curso.items[1].cantidad == 1
+    assert venta_curso.total == Decimal("35000.00")
+
+    # Tarea 3 en Venta: Registrar 2 pagos y quitar individualmente el primero
+    p_ven.campo_importe_pago.setText("15000.00")
+    p_ven.agregar_pago_desde_campo()
+    p_ven.campo_importe_pago.setText("20000.00")
+    p_ven.agregar_pago_desde_campo()
+    assert p_ven.tabla_pagos.rowCount() == 2
+
+    p_ven.tabla_pagos.selectRow(0)
+    venta_curso = p_ven.quitar_pago_seleccionado()
+    assert venta_curso is not None
+    assert len(venta_curso.pagos) == 1
+    assert venta_curso.pagos[0].importe == Decimal("20000.00")
+    assert venta_curso.saldo_pendiente == Decimal("15000.00")
+
+    # Completar el pago restante y confirmar la venta
+    p_ven.activar_atajo_foco_pago()
+    p_ven.agregar_pago_desde_campo()
+    venta_confirmada = p_ven.confirmar_venta_actual()
+    assert venta_confirmada is not None
+    assert venta_confirmada.total == Decimal("35000.00")
+
+    # =========================================================================
+    # TAREA 5 + TAREA 3 en PantallaRealizarCambio
+    # =========================================================================
+    ventana.ir_a_caso_de_uso(Permiso.REALIZAR_CAMBIO)
+    p_cam = ventana.pantalla_cambio
+    assert p_cam.campo_codigo_nuevo.completer() is not None
+    assert p_cam.campo_codigo_prenda_devuelta.completer() is not None
+
+    p_cam.campo_nro_comprobante.setText(
+        str(venta_confirmada.comprobante.numero_comprobante)
+    )
+    assert p_cam.buscar_venta_original() is not None
+
+    # Seleccionar prenda devuelta buscando por nombre + talle ("Remera Algodon Peinado M")
+    p_cam.campo_codigo_prenda_devuelta.setText("Remera Algodon Peinado M")
+    cambio_curso = p_cam.seleccionar_prenda_a_devolver()
+    assert cambio_curso is not None
+    assert cambio_curso.saldo_a_favor == Decimal("10000.00")
+
+    # Agregar 2 prendas nuevas buscando por nombre/talle
+    p_cam.campo_codigo_nuevo.setText("Jean Clasico Azul 42")
+    p_cam.campo_cantidad_nueva.setValue(1)
+    cambio_curso = p_cam.agregar_prenda_nueva_desde_campo()
+    assert cambio_curso is not None
+
+    p_cam.campo_codigo_nuevo.setText("Campera Invierno Abrigo")
+    p_cam.campo_cantidad_nueva.setValue(2)
+    cambio_curso = p_cam.agregar_prenda_nueva_desde_campo()
+    assert cambio_curso is not None
+    assert len(cambio_curso.items_nuevos) == 2
+
+    # Quitar individualmente la primera prenda nueva (JEAN-AZ-42) y cambiar la cantidad de CAM-INV-L de 2 a 1
+    p_cam.tabla_items_nuevos.selectRow(0)
+    cambio_curso = p_cam.quitar_prenda_nueva_seleccionada()
+    assert cambio_curso is not None
+    assert len(cambio_curso.items_nuevos) == 1
+    assert cambio_curso.items_nuevos[0].codigo_producto == "CAM-INV-L"
+
+    p_cam.tabla_items_nuevos.selectRow(0)
+    p_cam.campo_editar_cantidad_item_nuevo.setValue(1)
+    cambio_curso = p_cam.cambiar_cantidad_prenda_nueva_seleccionada()
+    assert cambio_curso is not None
+    assert cambio_curso.items_nuevos[0].cantidad == 1
+    assert cambio_curso.diferencia_a_pagar == Decimal("30000.00")
+
+    # Registrar 2 pagos de diferencia y quitar el primero individualmente
+    p_cam.campo_importe_pago_cambio.setText("10000.00")
+    p_cam.agregar_pago_diferencia()
+    p_cam.campo_importe_pago_cambio.setText("20000.00")
+    p_cam.agregar_pago_diferencia()
+    assert p_cam.tabla_pagos_cambio.rowCount() == 2
+
+    p_cam.tabla_pagos_cambio.selectRow(0)
+    cambio_curso = p_cam.quitar_pago_diferencia_seleccionado()
+    assert cambio_curso is not None
+    assert len(cambio_curso.pagos) == 1
+    assert cambio_curso.saldo_pendiente == Decimal("10000.00")
+
+    p_cam.campo_importe_pago_cambio.setText("10000.00")
+    p_cam.agregar_pago_diferencia()
+    cambio_confirmado = p_cam.confirmar_cambio_actual()
+    assert cambio_confirmado is not None
+
+    # =========================================================================
+    # TAREA 3 en PantallaRegistrarRecepcion
+    # =========================================================================
+    ventana.ir_a_caso_de_uso(Permiso.REGISTRAR_RECEPCION)
+    p_rec = ventana.pantalla_recepcion_mercaderia
+    p_rec.campo_proveedor.setText("Fabrica Sur")
+    p_rec.campo_numero_boleta.setText("REM-3030")
+
+    p_rec.campo_codigo_item.setText("REM-ALG-S")
+    p_rec.campo_cantidad_item.setValue(5)
+    p_rec.identificar_y_agregar_item()
+
+    p_rec.campo_codigo_item.setText("JEAN-AZ-42")
+    p_rec.campo_cantidad_item.setValue(8)
+    p_rec.identificar_y_agregar_item()
+    assert len(p_rec.items_pendientes) == 2
+
+    # Quitar el primer item (REM-ALG-S) y editar la cantidad del restante (JEAN-AZ-42) de 8 a 4
+    p_rec.tabla_items.selectRow(0)
+    eliminado = p_rec.quitar_item_pendiente_seleccionado()
+    assert eliminado is not None
+    assert eliminado.codigo_producto == "REM-ALG-S"
+    assert len(p_rec.items_pendientes) == 1
+
+    p_rec.tabla_items.selectRow(0)
+    p_rec.campo_editar_cantidad_recepcion.setValue(4)
+    editado = p_rec.cambiar_cantidad_item_pendiente_seleccionado()
+    assert editado is not None
+    assert editado.cantidad == 4
+    recepcion = p_rec.confirmar_recepcion()
+    assert recepcion is not None
+    assert len(recepcion.items) == 1
+    assert recepcion.items[0].cantidad == 4
+
+    # =========================================================================
+    # TAREA 4: Confirmacion antes de acciones destructivas
+    # =========================================================================
+    # 4.1 Desactivar producto en PantallaGestionarProductos: rechazar confirmacion conserva stock, aceptar desactiva
+    ventana.ir_a_caso_de_uso(Permiso.GESTIONAR_PRODUCTOS)
+    p_prod = ventana.pantalla_gestionar_productos
+    p_prod.campo_codigo.setText("REM-ALG-S")
+
+    mensajes_confirmacion: list[tuple[str, str]] = []
+
+    def _rechazar(titulo: str, mensaje: str) -> bool:
+        mensajes_confirmacion.append((titulo, mensaje))
+        return False
+
+    def _aceptar(titulo: str, mensaje: str) -> bool:
+        mensajes_confirmacion.append((titulo, mensaje))
+        return True
+
+    p_prod.confirmador_accion = _rechazar
+    assert p_prod.ejecutar_desactivacion_producto() is None
+    assert "cancelada" in p_prod.ultimo_mensaje.lower()
+    prod_intacto = contexto.gestion_catalogo.obtener_producto(
+        "REM-ALG-S", actor_id=admin.id
+    )
+    assert prod_intacto.activo is True
+    assert prod_intacto.stock == 10
+
+    p_prod.confirmador_accion = _aceptar
+    desactivado = p_prod.ejecutar_desactivacion_producto()
+    assert desactivado is not None
+    assert desactivado.activo is False
+    assert desactivado.stock == 0
+
+    # 4.2 Anular venta en PantallaAnularVenta: rechazar confirmacion conserva la venta activa, aceptar la anula
+    ventana.ir_a_caso_de_uso(Permiso.ANULAR_VENTA)
+    p_anu = ventana.pantalla_anular_venta
+    venta_para_anular_id = cambio_confirmado.venta_nueva.id
+    p_anu.campo_id_venta.setText(str(venta_para_anular_id))
+    assert p_anu.buscar_venta() is not None
+
+    p_anu.confirmador_accion = _rechazar
+    assert p_anu.confirmar_anulacion() is None
+    assert "cancelada" in p_anu.ultimo_mensaje.lower()
+    assert (
+        contexto.gestion_ventas.obtener_venta(
+            venta_para_anular_id, actor_id=admin.id
+        ).estado
+        == "completada"
+    )
+
+    p_anu.confirmador_accion = _aceptar
+    anulacion = p_anu.confirmar_anulacion()
+    assert anulacion is not None
+    assert anulacion.venta.estado == "anulada"
+
+    # 4.3 Cerrar caja en PantallaCerrarCaja: rechazar confirmacion mantiene la caja abierta, aceptar la cierra
+    ventana.ir_a_caso_de_uso(Permiso.CERRAR_CAJA)
+    p_cie = ventana.pantalla_cerrar_caja
+    p_cie.autocompletar_con_esperado()
+
+    p_cie.confirmador_accion = _rechazar
+    assert p_cie.confirmar_cierre_caja() is None
+    assert "cancelado" in p_cie.ultimo_mensaje.lower()
+    assert (
+        contexto.gestion_caja.obtener_jornada_abierta(actor_id=admin.id)
+        is not None
+    )
+
+    p_cie.confirmador_accion = _aceptar
+    jornada_cerrada = p_cie.confirmar_cierre_caja()
+    assert jornada_cerrada is not None
+    assert jornada_cerrada.abierta is False
+    assert len(mensajes_confirmacion) == 6
+
+
+
+

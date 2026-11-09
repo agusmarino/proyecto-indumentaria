@@ -77,6 +77,27 @@ class GestionVentas(Protocol):
         """Agrega un producto por codigo, verifica stock y recalcula el total (CU 6.1 pasos 2 y 3)."""
         ...
 
+    def quitar_producto_de_venta(
+        self,
+        venta_id: UUID,
+        codigo_producto: str,
+        *,
+        actor_id: UUID,
+    ) -> DatosVentaEnCurso:
+        """Quita un renglon de producto de la venta en curso y recalcula el total."""
+        ...
+
+    def actualizar_cantidad_producto_en_venta(
+        self,
+        venta_id: UUID,
+        codigo_producto: str,
+        cantidad_nueva: int,
+        *,
+        actor_id: UUID,
+    ) -> DatosVentaEnCurso:
+        """Actualiza la cantidad de un renglon en la venta en curso (o lo quita si es 0) verificando stock."""
+        ...
+
     def aplicar_descuento_venta(
         self,
         venta_id: UUID,
@@ -248,6 +269,27 @@ class GestionVentas(Protocol):
         monto_descuento_unitario: Decimal | None = None,
     ) -> DatosCambioEnCurso:
         """Agrega una prenda nueva al cambio verificando stock y recalculando diferencia (CU 6.2 pasos 6 y 7)."""
+        ...
+
+    def quitar_producto_de_cambio(
+        self,
+        cambio_id: UUID,
+        codigo_producto: str,
+        *,
+        actor_id: UUID,
+    ) -> DatosCambioEnCurso:
+        """Quita un renglon de prenda nueva del cambio en curso y recalcula la diferencia."""
+        ...
+
+    def actualizar_cantidad_producto_en_cambio(
+        self,
+        cambio_id: UUID,
+        codigo_producto: str,
+        cantidad_nueva: int,
+        *,
+        actor_id: UUID,
+    ) -> DatosCambioEnCurso:
+        """Actualiza la cantidad de una prenda nueva en el cambio en curso (o la quita si es 0) verificando stock."""
         ...
 
     def seleccionar_comprobante_cambio(
