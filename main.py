@@ -278,7 +278,7 @@ def ejecutar_interfaz_grafica(
             entorno.contexto_ui,
             dialogo_login.usuario_autenticado,
         )
-        ventana.show()
+        ventana.showMaximized()
         return int(app.exec())
     finally:
         entorno.cerrar()

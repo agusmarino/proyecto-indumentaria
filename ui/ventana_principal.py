@@ -107,8 +107,8 @@ class VentanaPrincipal(QMainWindow):
         self.setWindowTitle(
             "Sistema de Gestion - Tienda de Indumentaria"
         )
-        self.resize(1260, 820)
-        self.setMinimumSize(1024, 680)
+        self.resize(1260, 700)
+        self.setMinimumSize(1024, 600)
 
         self.botones_navegacion: dict[Permiso, QPushButton] = {}
         self.pantallas_por_permiso: dict[Permiso, QWidget] = {}
