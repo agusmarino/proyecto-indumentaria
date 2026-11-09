@@ -2,13 +2,15 @@
 
 import logging
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -17,13 +19,14 @@ from PySide6.QtWidgets import (
 from logica.caja import DatosJornadaCaja
 from logica.usuarios import DatosUsuario, Permiso
 from ui.autenticacion import DialogoInicioSesion
-from ui.contexto import ContextoServiciosUI
+from ui.contexto import ContextoServiciosUI, formatear_moneda
 from ui.estilos import aplicar_tema_aplicacion, estilizar_boton
 from ui.pantalla_abrir_caja import PantallaAbrirCaja
 from ui.pantalla_ajustar_stock import PantallaAjustarStock
 from ui.pantalla_anular_venta import PantallaAnularVenta
 from ui.pantalla_cambio import PantallaRealizarCambio
 from ui.pantalla_cerrar_caja import PantallaCerrarCaja
+from ui.pantalla_configurar_arca import PantallaConfigurarARCA
 from ui.pantalla_consulta_catalogo import PantallaConsultarCatalogo
 from ui.pantalla_gestionar_productos import PantallaGestionarProductos
 from ui.pantalla_gestionar_promociones import PantallaGestionarPromociones
@@ -49,6 +52,39 @@ TITULOS_NAVEGACION: tuple[tuple[Permiso, str], ...] = (
     (Permiso.GESTIONAR_PROMOCIONES, "Gestionar promociones"),
     (Permiso.CONSULTAR_INFORMES, "Informes de ventas"),
     (Permiso.GESTIONAR_USUARIOS, "Gestionar usuarios"),
+    (Permiso.CONFIGURAR_ARCA, "Configuración del negocio y tickets"),
+)
+
+SECCIONES_MENU: tuple[tuple[str, tuple[tuple[Permiso, str], ...]], ...] = (
+    (
+        "Ventas y Caja",
+        (
+            (Permiso.REALIZAR_VENTA, "⚡  Realizar una venta"),
+            (Permiso.REALIZAR_CAMBIO, "🔄  Realizar un cambio"),
+            (Permiso.ANULAR_VENTA, "🚫  Anular una venta"),
+            (Permiso.ABRIR_CAJA, "🔓  Abrir caja"),
+            (Permiso.CERRAR_CAJA, "🔒  Cerrar caja"),
+        ),
+    ),
+    (
+        "Stock y Catálogo",
+        (
+            (Permiso.CONSULTAR_CATALOGO, "🔍  Consultar catálogo"),
+            (Permiso.GESTIONAR_PRODUCTOS, "🏷️  Gestionar productos"),
+            (Permiso.REGISTRAR_RECEPCION, "📥  Recepción mercadería"),
+            (Permiso.AJUSTAR_STOCK, "⚖️  Ajustar stock"),
+            (Permiso.IMPORTAR_COLECCION, "📂  Importar colección"),
+        ),
+    ),
+    (
+        "Administración",
+        (
+            (Permiso.CONSULTAR_INFORMES, "📊  Informes de ventas"),
+            (Permiso.GESTIONAR_PROMOCIONES, "🎁  Gestionar promociones"),
+            (Permiso.GESTIONAR_USUARIOS, "👥  Gestionar usuarios"),
+            (Permiso.CONFIGURAR_ARCA, "⚙️  Configuración y Tickets"),
+        ),
+    ),
 )
 
 
@@ -71,12 +107,15 @@ class VentanaPrincipal(QMainWindow):
         self.setWindowTitle(
             "Sistema de Gestion - Tienda de Indumentaria"
         )
-        self.resize(1240, 800)
+        self.resize(1260, 700)
+        self.setMinimumSize(1024, 600)
 
         self.botones_navegacion: dict[Permiso, QPushButton] = {}
         self.pantallas_por_permiso: dict[Permiso, QWidget] = {}
+        self._secciones_navegacion: list[tuple[QLabel, list[QPushButton]]] = []
 
         self._construir_interfaz()
+        self._configurar_atajos_globales()
         self._conectar_eventos_entre_pantallas()
         self.aplicar_permisos_navegacion()
         self.ir_a_caso_de_uso(Permiso.CONSULTAR_CATALOGO)
@@ -99,48 +138,95 @@ class VentanaPrincipal(QMainWindow):
         contenedor_central = QWidget(self)
         self.setCentralWidget(contenedor_central)
         diseno_raiz = QVBoxLayout(contenedor_central)
-        diseno_raiz.setContentsMargins(14, 12, 14, 14)
-        diseno_raiz.setSpacing(12)
+        diseno_raiz.setContentsMargins(14, 12, 14, 12)
+        diseno_raiz.setSpacing(10)
 
-        # Barra superior de sesion
+        # 1. Barra superior moderna con branding, estado de caja y ARCA
         barra_superior = QFrame(contenedor_central)
         barra_superior.setObjectName("barra_superior")
         fila_superior = QHBoxLayout(barra_superior)
-        fila_superior.setContentsMargins(12, 6, 12, 6)
+        fila_superior.setContentsMargins(14, 8, 14, 8)
+        fila_superior.setSpacing(12)
 
+        # Identidad del comercio
+        contenedor_marca = QWidget(barra_superior)
+        layout_marca = QVBoxLayout(contenedor_marca)
+        layout_marca.setContentsMargins(0, 0, 0, 0)
+        layout_marca.setSpacing(1)
+
+        etiqueta_marca = QLabel("🛍️  TIENDA DE INDUMENTARIA", contenedor_marca)
+        etiqueta_marca.setObjectName("etiqueta_marca_app")
+        etiqueta_subtitulo_marca = QLabel(
+            "PUNTO DE VENTA & GESTIÓN", contenedor_marca
+        )
+        etiqueta_subtitulo_marca.setObjectName("etiqueta_subtitulo_marca")
+        layout_marca.addWidget(etiqueta_marca)
+        layout_marca.addWidget(etiqueta_subtitulo_marca)
+        fila_superior.addWidget(contenedor_marca)
+
+        separador = QFrame(barra_superior)
+        separador.setFrameShape(QFrame.Shape.VLine)
+        separador.setObjectName("separador_barra_superior")
+        fila_superior.addWidget(separador)
+
+        # Badges de estado en tiempo real (Caja y ARCA)
+        self.etiqueta_estado_caja = QLabel("⚪ Caja Cerrada", barra_superior)
+        self.etiqueta_estado_caja.setObjectName("etiqueta_estado_caja")
+        self.etiqueta_estado_caja.setProperty("estado", "cerrada")
+        fila_superior.addWidget(self.etiqueta_estado_caja)
+
+        self.etiqueta_estado_arca = QLabel("🏛️ ARCA: Homologación", barra_superior)
+        self.etiqueta_estado_arca.setObjectName("etiqueta_estado_arca")
+        fila_superior.addWidget(self.etiqueta_estado_arca)
+
+        fila_superior.addStretch(1)
+
+        # Usuario autenticado y boton de sesion
         self.etiqueta_usuario_activo = QLabel("", barra_superior)
         self.etiqueta_usuario_activo.setObjectName("etiqueta_usuario_activo")
+        fila_superior.addWidget(self.etiqueta_usuario_activo)
+
         self.boton_cambiar_sesion = QPushButton(
-            "Cambiar / Cerrar sesion", barra_superior
+            "Cambiar sesión (F12)", barra_superior
         )
+        self.boton_cambiar_sesion.setObjectName("boton_cambiar_sesion")
         estilizar_boton(self.boton_cambiar_sesion, "secundario")
         self.boton_cambiar_sesion.clicked.connect(
             self.abrir_dialogo_cambio_sesion
         )
-
-        fila_superior.addWidget(self.etiqueta_usuario_activo)
-        fila_superior.addStretch(1)
         fila_superior.addWidget(self.boton_cambiar_sesion)
+
         diseno_raiz.addWidget(barra_superior)
 
-        # Cuerpo principal: menu lateral + pila de pantallas
+        # 2. Cuerpo principal: menu lateral categorizado + pila de pantallas
         fila_cuerpo = QHBoxLayout()
-        fila_cuerpo.setSpacing(14)
+        fila_cuerpo.setSpacing(12)
 
+        # Panel lateral con scroll para navegacion comoda
         panel_menu = QFrame(contenedor_central)
         panel_menu.setObjectName("panel_menu")
-        panel_menu.setFixedWidth(250)
-        diseno_menu = QVBoxLayout(panel_menu)
-        diseno_menu.setContentsMargins(10, 10, 10, 10)
-        diseno_menu.setSpacing(6)
+        panel_menu.setFixedWidth(260)
+        diseno_panel_menu = QVBoxLayout(panel_menu)
+        diseno_panel_menu.setContentsMargins(2, 4, 2, 4)
+        diseno_panel_menu.setSpacing(0)
 
-        etiqueta_menu = QLabel("Casos de uso", panel_menu)
-        etiqueta_menu.setObjectName("titulo_menu_lateral")
-        diseno_menu.addWidget(etiqueta_menu)
+        area_scroll = QScrollArea(panel_menu)
+        area_scroll.setObjectName("area_menu_scroll")
+        area_scroll.setWidgetResizable(True)
+        area_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        area_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+
+        contenedor_items_menu = QWidget()
+        contenedor_items_menu.setObjectName("contenido_menu")
+        diseno_items = QVBoxLayout(contenedor_items_menu)
+        diseno_items.setContentsMargins(8, 6, 8, 6)
+        diseno_items.setSpacing(4)
 
         self.pila_pantallas = QStackedWidget(contenedor_central)
 
-        # Instanciar las 12 pantallas del MVP
+        # Instanciar las pantallas del sistema
         self.pantalla_consulta_catalogo = PantallaConsultarCatalogo(
             self._contexto, self._usuario, self
         )
@@ -180,6 +266,9 @@ class VentanaPrincipal(QMainWindow):
         self.pantalla_gestionar_usuarios = PantallaGestionarUsuarios(
             self._contexto, self._usuario, self
         )
+        self.pantalla_configurar_arca = PantallaConfigurarARCA(
+            self._contexto, self._usuario, self
+        )
 
         mapa_pantallas: dict[Permiso, QWidget] = {
             Permiso.CONSULTAR_CATALOGO: self.pantalla_consulta_catalogo,
@@ -195,26 +284,107 @@ class VentanaPrincipal(QMainWindow):
             Permiso.GESTIONAR_PROMOCIONES: self.pantalla_gestionar_promociones,
             Permiso.CONSULTAR_INFORMES: self.pantalla_informes,
             Permiso.GESTIONAR_USUARIOS: self.pantalla_gestionar_usuarios,
+            Permiso.CONFIGURAR_ARCA: self.pantalla_configurar_arca,
         }
 
-        for permiso, titulo in TITULOS_NAVEGACION:
+        # Registrar cada pantalla en la pila
+        for permiso, _ in TITULOS_NAVEGACION:
             pantalla = mapa_pantallas[permiso]
             self.pantallas_por_permiso[permiso] = pantalla
             self.pila_pantallas.addWidget(pantalla)
 
-            boton = QPushButton(titulo, panel_menu)
-            boton.setCheckable(True)
-            estilizar_boton(boton, "navegacion")
-            boton.clicked.connect(
-                lambda _checked=False, p=permiso: self.ir_a_caso_de_uso(p)
-            )
-            self.botones_navegacion[permiso] = boton
-            diseno_menu.addWidget(boton)
+        # Construir menu estructurado en 3 secciones organizadas
+        for titulo_seccion, items_seccion in SECCIONES_MENU:
+            etiqueta_seccion = QLabel(titulo_seccion, contenedor_items_menu)
+            etiqueta_seccion.setObjectName("etiqueta_seccion_menu")
+            diseno_items.addWidget(etiqueta_seccion)
 
-        diseno_menu.addStretch(1)
+            botones_del_grupo: list[QPushButton] = []
+            for permiso, texto_boton in items_seccion:
+                boton = QPushButton(texto_boton, contenedor_items_menu)
+                boton.setCheckable(True)
+                estilizar_boton(boton, "navegacion")
+                boton.clicked.connect(
+                    lambda _checked=False, p=permiso: self.ir_a_caso_de_uso(p)
+                )
+                self.botones_navegacion[permiso] = boton
+                botones_del_grupo.append(boton)
+                diseno_items.addWidget(boton)
+
+            self._secciones_navegacion.append(
+                (etiqueta_seccion, botones_del_grupo)
+            )
+            diseno_items.addSpacing(6)
+
+        diseno_items.addStretch(1)
+        area_scroll.setWidget(contenedor_items_menu)
+        diseno_panel_menu.addWidget(area_scroll)
+
         fila_cuerpo.addWidget(panel_menu)
         fila_cuerpo.addWidget(self.pila_pantallas, stretch=1)
         diseno_raiz.addLayout(fila_cuerpo, stretch=1)
+
+        # 3. Barra inferior de estado y atajos rapidos contextuales
+        barra_inferior = QFrame(contenedor_central)
+        barra_inferior.setObjectName("barra_inferior")
+        fila_inferior = QHBoxLayout(barra_inferior)
+        fila_inferior.setContentsMargins(14, 5, 14, 5)
+
+        etiqueta_atajos = QLabel(
+            "<b>Atajos:</b>  "
+            "<span style='color:#2563EB;'>[Ctrl+1]</span> Venta  ·  "
+            "<span style='color:#2563EB;'>[Ctrl+2]</span> Catálogo  ·  "
+            "<span style='color:#2563EB;'>[Ctrl+3]</span> Caja  ·  "
+            "<span style='color:#2563EB;'>[F12]</span> Sesión",
+            barra_inferior,
+        )
+        etiqueta_atajos.setObjectName("etiqueta_atajos_footer")
+
+        self.etiqueta_estado_sistema = QLabel(
+            "● Modo Local Activo · Base de Datos Lista", barra_inferior
+        )
+        self.etiqueta_estado_sistema.setObjectName("etiqueta_estado_sistema")
+
+        fila_inferior.addWidget(etiqueta_atajos)
+        fila_inferior.addStretch(1)
+        fila_inferior.addWidget(self.etiqueta_estado_sistema)
+        diseno_raiz.addWidget(barra_inferior)
+
+    def _configurar_atajos_globales(self) -> None:
+        """Registra atajos rapidos globales para navegar sin usar el mouse."""
+        self.atajo_global_venta = QShortcut(QKeySequence("Ctrl+1"), self)
+        self.atajo_global_venta.activated.connect(
+            lambda: self.ir_a_caso_de_uso(Permiso.REALIZAR_VENTA)
+        )
+
+        self.atajo_global_catalogo = QShortcut(QKeySequence("Ctrl+2"), self)
+        self.atajo_global_catalogo.activated.connect(
+            lambda: self.ir_a_caso_de_uso(Permiso.CONSULTAR_CATALOGO)
+        )
+
+        self.atajo_global_caja = QShortcut(QKeySequence("Ctrl+3"), self)
+        self.atajo_global_caja.activated.connect(self._atajo_caja_rapido)
+
+        self.atajo_global_sesion = QShortcut(QKeySequence(Qt.Key.Key_F12), self)
+        self.atajo_global_sesion.activated.connect(
+            self.abrir_dialogo_cambio_sesion
+        )
+
+    def _atajo_caja_rapido(self) -> None:
+        """Navega a Abrir Caja o Cerrar Caja segun el estado actual de la caja."""
+        try:
+            jornada = self._contexto.gestion_caja.obtener_jornada_abierta(
+                actor_id=self._usuario.id
+            )
+        except Exception:
+            jornada = None
+
+        if jornada is not None and getattr(jornada, "abierta", False):
+            if not self.ir_a_caso_de_uso(Permiso.CERRAR_CAJA):
+                self.ir_a_caso_de_uso(Permiso.ABRIR_CAJA)
+        else:
+            if not self.ir_a_caso_de_uso(Permiso.ABRIR_CAJA):
+                self.ir_a_caso_de_uso(Permiso.CERRAR_CAJA)
 
     def _conectar_eventos_entre_pantallas(self) -> None:
         """Conecta desvio de stock 0 en venta con Ajustar stock y registro de jornadas con Informes."""
@@ -233,6 +403,12 @@ class VentanaPrincipal(QMainWindow):
         self.pantalla_gestionar_promociones.promociones_actualizadas.connect(
             self._al_actualizar_promociones
         )
+        self.pantalla_configurar_arca.configuracion_guardada.connect(
+            self._al_guardar_configuracion_arca
+        )
+
+    def _al_guardar_configuracion_arca(self, _configuracion: object) -> None:
+        self.actualizar_estado_arca()
 
     def _al_actualizar_promociones(self, _promocion: object) -> None:
         self.pantalla_venta.cargar_promociones_vigentes()
@@ -251,6 +427,56 @@ class VentanaPrincipal(QMainWindow):
 
     def _al_actualizar_jornada_caja(self, jornada: DatosJornadaCaja) -> None:
         self.pantalla_informes.registrar_jornada_conocida(jornada.id)
+        self.actualizar_estado_caja()
+        self.actualizar_estado_arca()
+
+    def actualizar_estado_caja(self) -> None:
+        """Consulta el estado de la jornada de caja y actualiza el badge informativo en la cabecera."""
+        try:
+            jornada = self._contexto.gestion_caja.obtener_jornada_abierta(
+                actor_id=self._usuario.id
+            )
+        except Exception:
+            jornada = None
+
+        if jornada is not None and getattr(jornada, "abierta", False):
+            monto = formatear_moneda(jornada.monto_inicial_efectivo)
+            self.etiqueta_estado_caja.setText(f"🟢 Caja Abierta ({monto})")
+            self.etiqueta_estado_caja.setProperty("estado", "abierta")
+        else:
+            self.etiqueta_estado_caja.setText("⚪ Caja Cerrada")
+            self.etiqueta_estado_caja.setProperty("estado", "cerrada")
+
+        estilo = self.etiqueta_estado_caja.style()
+        if estilo is not None:
+            estilo.unpolish(self.etiqueta_estado_caja)
+            estilo.polish(self.etiqueta_estado_caja)
+
+    def actualizar_estado_arca(self) -> None:
+        """Actualiza el badge indicativo de estado de ARCA en la barra superior."""
+        cfg = getattr(self._contexto, "configuracion", None)
+        if cfg is None:
+            try:
+                cfg = cargar_configuracion(self._contexto.ruta_env)
+            except Exception:
+                cfg = None
+
+        if (
+            cfg is not None
+            and cfg.arca_cuit
+            and cfg.arca_ruta_certificado
+            and cfg.arca_ruta_certificado.is_file()
+            and cfg.arca_ruta_clave_privada
+            and cfg.arca_ruta_clave_privada.is_file()
+        ):
+            pto_vta = cfg.arca_punto_venta or 1
+            self.etiqueta_estado_arca.setText(
+                f"🏛️ ARCA: Homologación (Pto. {pto_vta})"
+            )
+        else:
+            self.etiqueta_estado_arca.setText(
+                "🏛️ ARCA: Homologación (Modo Simulado)"
+            )
 
     def cambiar_usuario(self, nuevo_usuario: DatosUsuario) -> None:
         """Actualiza el usuario autenticado en la ventana y en todas las pantallas."""
@@ -281,8 +507,8 @@ class VentanaPrincipal(QMainWindow):
     def aplicar_permisos_navegacion(self) -> None:
         """Muestra u oculta las opciones de navegacion consultando GestionUsuarios.tiene_permiso."""
         self.etiqueta_usuario_activo.setText(
-            f"Usuario: {self._usuario.nombre} ({self._usuario.identificador}) | "
-            f"Rol: {self._usuario.rol.value.upper()}"
+            f"👤  {self._usuario.nombre} ({self._usuario.identificador})  ·  "
+            f"{self._usuario.rol.value.upper()}"
         )
         for permiso, boton in self.botones_navegacion.items():
             permitido = self._contexto.gestion_usuarios.tiene_permiso(
@@ -290,6 +516,14 @@ class VentanaPrincipal(QMainWindow):
             )
             boton.setVisible(permitido)
             boton.setEnabled(permitido)
+
+        # Ocultar encabezados de seccion si ningun boton del grupo esta visible para el rol
+        for seccion_label, botones in self._secciones_navegacion:
+            visible = any(not b.isHidden() for b in botones)
+            seccion_label.setVisible(visible)
+
+        self.actualizar_estado_caja()
+        self.actualizar_estado_arca()
 
     def permiso_pantalla_actual(self) -> Permiso:
         """Devuelve el Permiso asociado a la pantalla actualmente visible."""

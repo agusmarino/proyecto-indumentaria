@@ -21,7 +21,7 @@ from acceso_datos import (
     Stock,
     Venta,
 )
-from configuracion import ZONA_HORARIA
+from configuracion import Configuracion, ZONA_HORARIA
 from integracion_arca import (
     DOC_TIPO_CONSUMIDOR_FINAL,
     ComprobanteAsociadoARCA,
@@ -543,6 +543,123 @@ class ServicioVentas:
         )
         self._ventas_en_curso: dict[UUID, _VentaEnCursoInterna] = {}
         self._cambios_en_curso: dict[UUID, _CambioEnCursoInterno] = {}
+
+    @property
+    def emision_comprobantes(self) -> EmisionComprobantes:
+        """Devuelve el proveedor de emision de comprobantes ARCA actualmente configurado."""
+        return self._emision_comprobantes
+
+    def configurar_emision_comprobantes(
+        self,
+        emision_comprobantes: EmisionComprobantes,
+    ) -> None:
+        """Permite actualizar el proveedor de emision de comprobantes ARCA en tiempo de ejecucion."""
+        self._emision_comprobantes = emision_comprobantes
+
+    def probar_conexion_arca(
+        self,
+        *,
+        cuit: str,
+        ruta_certificado: Path | str | None = None,
+        ruta_clave_privada: Path | str | None = None,
+        entorno: str = "homologacion",
+        punto_venta: int = 1,
+    ) -> tuple[bool, str]:
+        """Prueba la conexion y autorizacion con los servicios web de ARCA."""
+        from integracion_arca import probar_conexion_arca as _probar_arca
+
+        return _probar_arca(
+            cuit=cuit,
+            ruta_certificado=ruta_certificado,
+            ruta_clave_privada=ruta_clave_privada,
+            entorno=entorno,
+            punto_venta=punto_venta,
+        )
+
+    def reconfigurar_arca(
+        self,
+        configuracion: Configuracion,
+    ) -> None:
+        """Actualiza en caliente el proveedor de emision de comprobantes ARCA segun la configuracion."""
+        from integracion_arca import crear_emision_comprobantes_desde_configuracion
+
+        nuevo_proveedor = crear_emision_comprobantes_desde_configuracion(
+            configuracion
+        )
+        self._emision_comprobantes = nuevo_proveedor
+
+    def reconfigurar_impresion(
+        self,
+        configuracion: Configuracion,
+    ) -> None:
+        """Actualiza en caliente el proveedor de impresion termica segun la configuracion."""
+        from logica.ventas.impresion import (
+            crear_proveedor_impresion_desde_configuracion,
+        )
+
+        self._impresion = crear_proveedor_impresion_desde_configuracion(
+            configuracion
+        )
+
+    def generar_vista_previa_ticket(
+        self,
+        *,
+        nombre_comercio: str,
+        razon_social: str,
+        cuit: str,
+        domicilio: str,
+        condicion_iva: str,
+        leyenda_pie: str,
+        ancho_columnas: int = 48,
+    ) -> str:
+        """Genera una vista previa del ticket termico con los datos comerciales ingresados."""
+        from logica.ventas.impresion import (
+            DatosComercioImpresion,
+            generar_vista_previa_ticket,
+        )
+
+        datos_comercio = DatosComercioImpresion(
+            nombre_comercio=nombre_comercio,
+            razon_social=razon_social,
+            cuit=cuit,
+            domicilio=domicilio,
+            condicion_iva=condicion_iva,
+            leyenda_pie=leyenda_pie,
+            ancho_columnas=ancho_columnas,
+        )
+        return generar_vista_previa_ticket(datos_comercio)
+
+    def probar_impresora_usb(
+        self,
+        *,
+        id_vendor: int,
+        id_product: int,
+        in_ep: int = 0x82,
+        out_ep: int = 0x01,
+    ) -> tuple[bool, str]:
+        """Prueba la conexion fisica USB con la ticketera termica."""
+        from logica.ventas.impresion import (
+            ErrorImpresionComprobante,
+            crear_dispositivo_usb_escpos,
+        )
+
+        try:
+            dispositivo = crear_dispositivo_usb_escpos(
+                id_vendor=id_vendor,
+                id_product=id_product,
+                in_ep=in_ep,
+                out_ep=out_ep,
+            )
+            if hasattr(dispositivo, "close"):
+                dispositivo.close()
+            return True, (
+                f"Impresora térmica USB conectada correctamente "
+                f"(Vendor: 0x{id_vendor:04x}, Product: 0x{id_product:04x})."
+            )
+        except ErrorImpresionComprobante as exc:
+            return False, str(exc)
+        except Exception as exc:
+            return False, f"Fallo al conectar con la impresora USB: {exc}"
 
     def iniciar_venta(
         self,

@@ -40,6 +40,8 @@ from integracion_arca.servicio import (
     ServicioEmisionComprobantes,
     SimuladorServiciosWebARCA,
     calcular_importes_comprobante_b,
+    crear_emision_comprobantes_desde_configuracion,
+    probar_conexion_arca,
 )
 
 __all__ = [
@@ -76,5 +78,7 @@ __all__ = [
     "TipoComprobanteFiscal",
     "calcular_importes_comprobante_b",
     "construir_xml_tra",
+    "crear_emision_comprobantes_desde_configuracion",
     "firmar_tra_cms",
+    "probar_conexion_arca",
 ]

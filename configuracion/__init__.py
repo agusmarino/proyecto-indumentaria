@@ -9,6 +9,8 @@ from configuracion.ajustes import (
     Configuracion,
     ModoBaseDatos,
     cargar_configuracion,
+    copiar_certificado_a_directorio_datos,
+    guardar_valores_env,
     obtener_directorio_datos_aplicacion,
     resolver_ruta_env_por_defecto,
 )
@@ -24,6 +26,8 @@ __all__ = [
     "ModoBaseDatos",
     "cargar_configuracion",
     "configurar_registro",
+    "copiar_certificado_a_directorio_datos",
+    "guardar_valores_env",
     "obtener_directorio_datos_aplicacion",
     "resolver_ruta_env_por_defecto",
 ]

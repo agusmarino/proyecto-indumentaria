@@ -3,9 +3,11 @@
 from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 from typing import Protocol, runtime_checkable
 from uuid import UUID
 
+from configuracion import Configuracion
 from integracion_arca.modelos import (
     DOC_TIPO_CONSUMIDOR_FINAL,
     ComprobanteAsociadoARCA,
@@ -404,4 +406,70 @@ class GestionVentas(Protocol):
     ) -> DatosPromocion:
         """Reactiva una promocion previamente desactivada siempre que no este vencida (CU 6.11 Variantes)."""
         ...
+
+    @property
+    def emision_comprobantes(self) -> EmisionComprobantes:
+        """Devuelve el proveedor de emision de comprobantes ARCA actualmente configurado."""
+        ...
+
+    def configurar_emision_comprobantes(
+        self,
+        emision_comprobantes: EmisionComprobantes,
+    ) -> None:
+        """Permite actualizar el proveedor de emision de comprobantes ARCA en tiempo de ejecucion."""
+        ...
+
+    def probar_conexion_arca(
+        self,
+        *,
+        cuit: str,
+        ruta_certificado: Path | str | None = None,
+        ruta_clave_privada: Path | str | None = None,
+        entorno: str = "homologacion",
+        punto_venta: int = 1,
+    ) -> tuple[bool, str]:
+        """Prueba la conexion y autorizacion con los servicios web de ARCA."""
+        ...
+
+    def reconfigurar_arca(
+        self,
+        configuracion: Configuracion,
+    ) -> None:
+        """Actualiza en caliente el proveedor de emision de comprobantes ARCA segun la configuracion."""
+        ...
+
+    def reconfigurar_impresion(
+        self,
+        configuracion: Configuracion,
+    ) -> None:
+        """Actualiza en caliente el proveedor de impresion termica segun la configuracion."""
+        ...
+
+    def generar_vista_previa_ticket(
+        self,
+        *,
+        nombre_comercio: str,
+        razon_social: str,
+        cuit: str,
+        domicilio: str,
+        condicion_iva: str,
+        leyenda_pie: str,
+        ancho_columnas: int = 48,
+    ) -> str:
+        """Genera una vista previa del ticket termico con los datos comerciales ingresados."""
+        ...
+
+    def probar_impresora_usb(
+        self,
+        *,
+        id_vendor: int,
+        id_product: int,
+        in_ep: int = 0x82,
+        out_ep: int = 0x01,
+    ) -> tuple[bool, str]:
+        """Prueba la comunicacion con una impresora termica USB."""
+        ...
+
+
+
 

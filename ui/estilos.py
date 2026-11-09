@@ -78,16 +78,66 @@ QFrame#barra_superior {
     background-color: #FFFFFF;
     border: 1px solid #E2E8F0;
     border-radius: 12px;
-    padding: 6px 12px;
+    padding: 8px 16px;
+}
+
+QLabel#etiqueta_marca_app {
+    color: #0F172A;
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+}
+
+QLabel#etiqueta_subtitulo_marca {
+    color: #64748B;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+}
+
+QFrame#separador_barra_superior {
+    color: #CBD5E1;
+    background-color: #E2E8F0;
+    width: 1px;
+    margin: 2px 10px;
+}
+
+QLabel#etiqueta_estado_caja {
+    border-radius: 8px;
+    padding: 6px 14px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+QLabel#etiqueta_estado_caja[estado="abierta"] {
+    background-color: #ECFDF5;
+    color: #065F46;
+    border: 1.5px solid #6EE7B7;
+}
+
+QLabel#etiqueta_estado_caja[estado="cerrada"] {
+    background-color: #F8FAFC;
+    color: #64748B;
+    border: 1.5px solid #CBD5E1;
+}
+
+QLabel#etiqueta_estado_arca {
+    background-color: #EEF2FF;
+    color: #3730A3;
+    border: 1.5px solid #C7D2FE;
+    border-radius: 8px;
+    padding: 6px 14px;
+    font-size: 12px;
+    font-weight: 700;
 }
 
 QLabel#etiqueta_usuario_activo {
-    background-color: #EFF6FF;
-    color: #1D4ED8;
-    border: 1px solid #BFDBFE;
+    background-color: #F8FAFC;
+    color: #1E293B;
+    border: 1.5px solid #CBD5E1;
     border-radius: 8px;
     padding: 6px 14px;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 700;
 }
 
@@ -95,16 +145,44 @@ QFrame#panel_menu {
     background-color: #FFFFFF;
     border: 1px solid #E2E8F0;
     border-radius: 14px;
-    padding: 8px 6px;
+    padding: 4px;
 }
 
-QLabel#titulo_menu_lateral {
+QScrollArea#area_menu_scroll {
+    background-color: transparent;
+    border: none;
+}
+
+QWidget#contenido_menu {
+    background-color: transparent;
+}
+
+QLabel#titulo_menu_lateral, QLabel[rol="seccion_menu"], QLabel.etiqueta_seccion_menu {
     color: #64748B;
     font-size: 11px;
     font-weight: 800;
     letter-spacing: 0.8px;
     text-transform: uppercase;
-    padding: 6px 10px 4px 10px;
+    padding: 10px 8px 4px 8px;
+}
+
+/* --- Barra inferior / Pie de pagina --- */
+QFrame#barra_inferior {
+    background-color: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
+    padding: 6px 16px;
+}
+
+QLabel#etiqueta_atajos_footer {
+    color: #475569;
+    font-size: 12px;
+}
+
+QLabel#etiqueta_estado_sistema {
+    color: #16A34A;
+    font-size: 12px;
+    font-weight: 700;
 }
 
 /* --- Tarjetas / Grupos (QGroupBox) --- */
@@ -297,24 +375,28 @@ QPushButton[variante="secundario"]:pressed {
 
 /* Variante: Navegacion en menu lateral (Pildora seleccionable) */
 QPushButton[variante="navegacion"] {
-    background-color: #F8FAFC;
+    background-color: transparent;
     color: #334155;
     border: 1px solid transparent;
-    border-radius: 10px;
-    padding: 10px 14px;
+    border-left: 3px solid transparent;
+    border-radius: 8px;
+    padding: 8px 12px;
+    min-height: 20px;
     text-align: left;
     font-size: 13px;
     font-weight: 600;
 }
 QPushButton[variante="navegacion"]:hover {
-    background-color: #EFF6FF;
-    color: #1D4ED8;
-    border-color: #BFDBFE;
+    background-color: #F1F5F9;
+    color: #1E293B;
+    border-color: #E2E8F0;
+    border-left: 3px solid #94A3B8;
 }
 QPushButton[variante="navegacion"]:checked {
-    background-color: #2563EB;
-    color: #FFFFFF;
-    border-color: #1D4ED8;
+    background-color: #EFF6FF;
+    color: #1D4ED8;
+    border: 1px solid #BFDBFE;
+    border-left: 4px solid #2563EB;
     font-weight: 700;
 }
 

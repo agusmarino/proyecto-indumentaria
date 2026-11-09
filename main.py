@@ -34,6 +34,7 @@ from integracion_arca import (
     ServicioEmisionComprobantes,
     ServiciosWebARCA,
     SimuladorServiciosWebARCA,
+    crear_emision_comprobantes_desde_configuracion,
 )
 from logica.caja import ServicioCaja
 from logica.catalogo import ServicioCatalogo
@@ -46,6 +47,7 @@ from logica.ventas import (
     ImpresoraTermicaEscpos,
     Impresion,
     ServicioVentas,
+    crear_proveedor_impresion_desde_configuracion,
 )
 from ui import (
     ContextoServiciosUI,
@@ -77,78 +79,17 @@ def construir_emision_comprobantes(
     configuracion: Configuracion,
 ) -> EmisionComprobantes:
     """Construye el proveedor de emision de comprobantes ARCA segun la configuracion."""
-    punto_venta = configuracion.arca_punto_venta or 1
-    servicios_web: ServiciosWebARCA
-
-    cert_existe = (
-        configuracion.arca_ruta_certificado is not None
-        and configuracion.arca_ruta_certificado.is_file()
-    )
-    key_existe = (
-        configuracion.arca_ruta_clave_privada is not None
-        and configuracion.arca_ruta_clave_privada.is_file()
-    )
-
-    if configuracion.arca_cuit and cert_existe and key_existe:
-        assert configuracion.arca_ruta_certificado is not None
-        assert configuracion.arca_ruta_clave_privada is not None
-        ruta_cache_ta = (
-            obtener_directorio_datos_aplicacion() / "certificados" / "ta_wsfe_cache.xml"
-        )
-        servicios_web = ClienteServiciosWebARCA(
-            cuit=configuracion.arca_cuit,
-            ruta_certificado=configuracion.arca_ruta_certificado,
-            ruta_clave_privada=configuracion.arca_ruta_clave_privada,
-            entorno=configuracion.arca_entorno,
-            url_wsaa=configuracion.arca_url_wsaa,
-            url_wsfev1=configuracion.arca_url_wsfev1,
-            ruta_cache_ta=ruta_cache_ta,
-        )
-        logger.info(
-            "Cliente de servicios web de ARCA configurado en entorno '%s' (punto_venta=%d).",
-            configuracion.arca_entorno,
-            punto_venta,
-        )
-    else:
-        cuit_simulado = (
-            "".join(c for c in (configuracion.arca_cuit or "") if c.isdigit())
-            or "20304050609"
-        )
-        servicios_web = SimuladorServiciosWebARCA(cuit=cuit_simulado)
-        logger.info(
-            "Certificados de ARCA no configurados o ausentes; usando SimuladorServiciosWebARCA en homologacion."
-        )
-
-    return ServicioEmisionComprobantes(
-        servicios_web=servicios_web,
-        punto_venta_defecto=punto_venta,
-        monto_tope_sin_identificar=configuracion.arca_monto_tope_sin_identificar,
-    )
+    return crear_emision_comprobantes_desde_configuracion(configuracion)
 
 
 def construir_proveedor_impresion(configuracion: Configuracion) -> Impresion:
     """Construye el proveedor de impresion termica USB o el doble en memoria si no hay impresora configurada."""
-    if (
-        configuracion.impresora_usb_id_vendor is not None
-        and configuracion.impresora_usb_id_product is not None
-    ):
-        logger.info(
-            "Impresora termica USB configurada (vendor=0x%04x, product=0x%04x).",
-            configuracion.impresora_usb_id_vendor,
-            configuracion.impresora_usb_id_product,
-        )
-        return ImpresoraTermicaEscpos.desde_configuracion(configuracion)
-
-    logger.info(
-        "Impresora termica USB sin IDs configurados; usando proveedor en memoria (DobleImpresion)."
-    )
-    return DobleImpresion(
-        datos_comercio=DatosComercioImpresion.desde_configuracion(configuracion)
-    )
+    return crear_proveedor_impresion_desde_configuracion(configuracion)
 
 
 def construir_contexto_aplicacion(
     configuracion: Configuracion,
+    ruta_env: Path | None = None,
 ) -> EntornoEjecucionAplicacion:
     """Ensambla los componentes de acceso a datos, logica de negocio, importacion e integracion ARCA."""
     bd_local, bd_nube = crear_proveedores_desde_configuracion(configuracion)
@@ -190,6 +131,8 @@ def construir_contexto_aplicacion(
         gestion_caja=gestion_caja,
         gestion_ventas=gestion_ventas,
         consulta_informes=ServicioInformes(persistencia, gestion_usuarios),
+        configuracion=configuracion,
+        ruta_env=ruta_env,
     )
 
     return EntornoEjecucionAplicacion(
@@ -286,7 +229,10 @@ def ejecutar_comando_verificar_entorno(configuracion: Configuracion) -> int:
         entorno.cerrar()
 
 
-def ejecutar_interfaz_grafica(configuracion: Configuracion) -> int:
+def ejecutar_interfaz_grafica(
+    configuracion: Configuracion,
+    ruta_env: Path | None = None,
+) -> int:
     """Inicializa la aplicacion PySide6, autentica al usuario y muestra la ventana principal."""
     from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -301,7 +247,9 @@ def ejecutar_interfaz_grafica(configuracion: Configuracion) -> int:
             and configuracion.url_bd_nube
         ):
             ejecutar_migraciones(configuracion.url_bd_nube, revision="head")
-        entorno = construir_contexto_aplicacion(configuracion)
+        entorno = construir_contexto_aplicacion(
+            configuracion, ruta_env=ruta_env
+        )
     except Exception as exc:
         logger.exception("Error al inicializar la base de datos o los servicios.")
         QMessageBox.critical(
@@ -330,7 +278,7 @@ def ejecutar_interfaz_grafica(configuracion: Configuracion) -> int:
             entorno.contexto_ui,
             dialogo_login.usuario_autenticado,
         )
-        ventana.show()
+        ventana.showMaximized()
         return int(app.exec())
     finally:
         entorno.cerrar()
@@ -394,7 +342,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return ejecutar_comando_migrar(configuracion)
         if args.verificar_entorno:
             return ejecutar_comando_verificar_entorno(configuracion)
-        return ejecutar_interfaz_grafica(configuracion)
+        return ejecutar_interfaz_grafica(
+            configuracion, ruta_env=args.ruta_env
+        )
     except Exception as exc:
         logger.exception("Fallo en la ejecucion del sistema: %s", exc)
         return 1

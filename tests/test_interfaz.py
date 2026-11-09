@@ -12,7 +12,7 @@ import tempfile
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 from sqlalchemy import create_engine, text
 
 from acceso_datos import (
@@ -242,13 +242,14 @@ def test_login_primer_admin_y_visibilidad_por_rol(
     assert dialogo2.registrar_primer_administrador() is None
     assert dialogo2.ultimo_error != ""
 
-    # 2. Abrir VentanaPrincipal como Administrador: ve las 13 pantallas del sistema
+    # 2. Abrir VentanaPrincipal como Administrador: ve las 14 pantallas del sistema
     ventana = VentanaPrincipal(contexto, admin)
-    assert len(ventana.permisos_visibles) == 13
+    assert len(ventana.permisos_visibles) == 14
     assert Permiso.GESTIONAR_USUARIOS in ventana.permisos_visibles
     assert Permiso.GESTIONAR_PROMOCIONES in ventana.permisos_visibles
     assert Permiso.IMPORTAR_COLECCION in ventana.permisos_visibles
     assert Permiso.CONSULTAR_INFORMES in ventana.permisos_visibles
+    assert Permiso.CONFIGURAR_ARCA in ventana.permisos_visibles
 
     # 3. CU 6.13 Gestionar usuarios desde la pantalla
     assert ventana.ir_a_caso_de_uso(Permiso.GESTIONAR_USUARIOS) is True
@@ -848,4 +849,68 @@ def test_extensiones_adicionales_en_pantallas_ui(
     assert prev is not None and prev.tiene_diferencias is True
     cerrada_dif = p_cer.confirmar_cierre_caja()
     assert cerrada_dif is not None and cerrada_dif.tiene_diferencias is True
+
+
+def test_rediseno_layout_general_navegacion_y_badges(
+    qapp: QApplication,
+    entorno_ui: tuple[ContextoServiciosUI, DobleEmisionComprobantes, DobleImpresion],
+) -> None:
+    """Verifica el nuevo diseno de navegacion por secciones, atajos globales y badges en tiempo real."""
+    contexto, _, _ = entorno_ui
+
+    admin = contexto.gestion_usuarios.crear_usuario(
+        "admin_layout", "Admin Layout", "Admin123!", RolUsuario.ADMINISTRADOR
+    )
+    vendedor = contexto.gestion_usuarios.crear_usuario(
+        "vend_layout", "Vendedor Layout", "Vend123!", RolUsuario.VENDEDOR, actor_id=admin.id
+    )
+
+    ventana = VentanaPrincipal(contexto, admin)
+
+    # 1. Verificar elementos de la barra superior
+    etiqueta_marca = ventana.findChild(QLabel, "etiqueta_marca_app")
+    assert etiqueta_marca is not None and "TIENDA DE INDUMENTARIA" in etiqueta_marca.text()
+    assert "⚪ Caja Cerrada" in ventana.etiqueta_estado_caja.text()
+    assert "ARCA: Homologación" in ventana.etiqueta_estado_arca.text()
+    assert "Admin Layout" in ventana.etiqueta_usuario_activo.text()
+
+    # 2. Las 3 secciones de navegacion estan visibles para Administrador
+    assert len(ventana._secciones_navegacion) == 3
+    for etiqueta_sec, _ in ventana._secciones_navegacion:
+        assert not etiqueta_sec.isHidden()
+
+    # 3. Al cambiar a Vendedor, se oculta la seccion Administracion
+    ventana.cambiar_usuario(vendedor)
+    assert "Vendedor Layout" in ventana.etiqueta_usuario_activo.text()
+    assert not ventana._secciones_navegacion[0][0].isHidden()
+    assert not ventana._secciones_navegacion[1][0].isHidden()
+    assert ventana._secciones_navegacion[2][0].isHidden()
+
+    # 4. Abrir caja y verificar actualizacion automatica del badge en la barra superior
+    ventana.ir_a_caso_de_uso(Permiso.ABRIR_CAJA)
+    ventana.pantalla_abrir_caja.campo_monto_inicial.setText("15000.00")
+    jornada = ventana.pantalla_abrir_caja.ejecutar_apertura()
+    assert jornada is not None
+    assert "🟢 Caja Abierta" in ventana.etiqueta_estado_caja.text()
+    assert "15000.00" in ventana.etiqueta_estado_caja.text()
+
+    # 5. Atajo rapido de caja (Ctrl+3) navega a Cerrar Caja porque la caja esta abierta
+    ventana._atajo_caja_rapido()
+    assert ventana.permiso_pantalla_actual() == Permiso.CERRAR_CAJA
+
+    # 6. Atajo rapido a catalogo (Ctrl+2) y a venta (Ctrl+1)
+    ventana.ir_a_caso_de_uso(Permiso.CONSULTAR_CATALOGO)
+    assert ventana.permiso_pantalla_actual() == Permiso.CONSULTAR_CATALOGO
+    ventana.ir_a_caso_de_uso(Permiso.REALIZAR_VENTA)
+    assert ventana.permiso_pantalla_actual() == Permiso.REALIZAR_VENTA
+
+    # 7. Cerrar caja y verificar que el badge vuelve a '⚪ Caja Cerrada'
+    ventana.ir_a_caso_de_uso(Permiso.CERRAR_CAJA)
+    ventana.pantalla_cerrar_caja.cargar_esperado_arqueo()
+    ventana.pantalla_cerrar_caja.campos_contado[MedioPago.EFECTIVO].setText("15000.00")
+    ventana.pantalla_cerrar_caja.previsualizar_arqueo()
+    cierre = ventana.pantalla_cerrar_caja.confirmar_cierre_caja()
+    assert cierre is not None
+    assert "⚪ Caja Cerrada" in ventana.etiqueta_estado_caja.text()
+
 
