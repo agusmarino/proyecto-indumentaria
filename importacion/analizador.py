@@ -298,7 +298,7 @@ class AnalizadorArchivosColeccion:
         categoria_por_defecto: str | None,
     ) -> ResultadoAnalisisArchivo:
         """Analiza un archivo CSV con encabezados."""
-        lineas = [l for l in contenido.splitlines() if l.strip()]
+        lineas = [linea for linea in contenido.splitlines() if linea.strip()]
         if not lineas:
             raise ErrorFormatoArchivoInvalido(
                 f"El archivo CSV '{nombre_archivo}' esta vacio."
@@ -311,7 +311,7 @@ class AnalizadorArchivosColeccion:
             ",": encabezado_crudo.count(","),
             "|": encabezado_crudo.count("|"),
         }
-        delimitador = max(conteos, key=conteos.get)
+        delimitador = max(conteos, key=lambda sep: conteos[sep])
         if conteos[delimitador] == 0:
             delimitador = ","
 

@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import types
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from PySide6.QtWidgets import QApplication
 import pytest
@@ -32,7 +32,6 @@ from logica.stock import ServicioStock
 from logica.usuarios import RolUsuario, ServicioUsuarios
 from logica.ventas import (
     ANCHO_TERMICO_80MM,
-    ComprobanteFormateado,
     DatosComercioImpresion,
     DatosComprobanteVenta,
     DatosItemVenta,
@@ -41,12 +40,10 @@ from logica.ventas import (
     DispositivoEscpos,
     DobleEmisionComprobantes,
     DobleImpresion,
-    ErrorDatosVentaInvalidos,
     ErrorImpresionComprobante,
     FormateadorComprobanteTermico,
     ImpresoraTermicaEscpos,
     Impresion,
-    ItemVentaEntrada,
     ServicioVentas,
     TipoComprobanteVenta,
     crear_dispositivo_usb_escpos,
@@ -294,7 +291,7 @@ def test_adaptador_crear_dispositivo_usb_escpos_y_protocolos(
             pass
 
     modulo_falso = types.ModuleType("escpos.printer")
-    setattr(modulo_falso, "Usb", UsbFalso)
+    modulo_falso.Usb = UsbFalso
     monkeypatch.setitem(sys.modules, "escpos.printer", modulo_falso)
 
     dispositivo = crear_dispositivo_usb_escpos(
@@ -545,7 +542,7 @@ def test_impresion_comprobantes_en_venta_cambio_anulacion_y_reimpresion(
         )
 
         # Caso 1: Venta con Ticket no fiscal -> se imprime en la impresora termica y corta papel
-        venta_ticket = servicio_ventas.realizar_venta(
+        servicio_ventas.realizar_venta(
             items=[("PRN-REM-S", 1)],
             pagos=[(MedioPago.EFECTIVO, Decimal("18000.00"))],
             actor_id=vendedor.id,

@@ -1,7 +1,7 @@
 """Implementacion de la interfaz Persistencia con soporte para modo local, modo nube y cola offline."""
 
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -77,7 +77,7 @@ def _extraer_instantanea(entidad: Base, operacion: str) -> _InstantaneaEntidad:
     """Extrae los valores de las columnas de una entidad ORM tras el flush."""
     inspector_entidad = inspect(entidad)
     mapper = inspector_entidad.mapper
-    nombre_tabla = mapper.local_table.name
+    nombre_tabla = str(entidad.__tablename__)
 
     datos_columnas: dict[str, Any] = {}
     for atributo_col in mapper.column_attrs:
@@ -176,6 +176,53 @@ class _RastreadorSesion:
         return _ordenar_instantaneas(resultado)
 
 
+_COLUMNAS_FK_USUARIO: tuple[tuple[str, str], ...] = (
+    ("recepciones", "usuario_id"),
+    ("ajustes", "usuario_id"),
+    ("jornadas_caja", "usuario_apertura_id"),
+    ("jornadas_caja", "usuario_cierre_id"),
+    ("ventas", "usuario_id"),
+    ("ventas", "anulada_por_id"),
+)
+
+
+def _reasignar_id_usuario_local(
+    sesion_local: Session,
+    *,
+    id_anterior: UUID,
+    usuario_nube: Usuario,
+) -> None:
+    """Migra un usuario local al UUID de la nube actualizando referencias FK sin violar RESTRICT."""
+    identificador_tmp = f"__sync_{usuario_nube.id.hex[:24]}"
+    sesion_local.execute(
+        text("UPDATE usuarios SET identificador = :ident_tmp WHERE id = :id_ant"),
+        {"ident_tmp": identificador_tmp, "id_ant": id_anterior},
+    )
+    sesion_local.add(
+        Usuario(
+            id=usuario_nube.id,
+            identificador=usuario_nube.identificador,
+            nombre=usuario_nube.nombre,
+            clave_hash=usuario_nube.clave_hash,
+            rol=usuario_nube.rol,
+            activo=usuario_nube.activo,
+            creado_en=usuario_nube.creado_en,
+        )
+    )
+    sesion_local.flush()
+
+    for tabla, columna in _COLUMNAS_FK_USUARIO:
+        sesion_local.execute(
+            text(f"UPDATE {tabla} SET {columna} = :nuevo_id WHERE {columna} = :id_ant"),
+            {"nuevo_id": usuario_nube.id, "id_ant": id_anterior},
+        )
+
+    sesion_local.execute(
+        text("DELETE FROM usuarios WHERE id = :id_ant"),
+        {"id_ant": id_anterior},
+    )
+
+
 def sincronizar_usuarios_base_nube(
     bd_local: BaseDeDatosLocal,
     bd_nube: BaseDeDatosNube,
@@ -202,34 +249,43 @@ def sincronizar_usuarios_base_nube(
             )
             if existente is not None:
                 if existente.id != u.id:
-                    s_local.execute(
-                        text(
-                            "UPDATE usuarios SET id = :nuevo_id, nombre = :nombre, "
-                            "clave_hash = :clave, rol = :rol, activo = :activo "
-                            "WHERE identificador = :ident"
-                        ),
-                        {
-                            "nuevo_id": u.id,
-                            "nombre": u.nombre,
-                            "clave": u.clave_hash,
-                            "rol": u.rol,
-                            "activo": u.activo,
-                            "ident": u.identificador,
-                        },
+                    _reasignar_id_usuario_local(
+                        s_local,
+                        id_anterior=existente.id,
+                        usuario_nube=u,
                     )
                     sincronizados += 1
+                elif (
+                    existente.nombre != u.nombre
+                    or existente.clave_hash != u.clave_hash
+                    or existente.rol != u.rol
+                    or existente.activo != u.activo
+                ):
+                    existente.nombre = u.nombre
+                    existente.clave_hash = u.clave_hash
+                    existente.rol = u.rol
+                    existente.activo = u.activo
+                    sincronizados += 1
             else:
-                s_local.add(
-                    Usuario(
-                        id=u.id,
-                        identificador=u.identificador,
-                        nombre=u.nombre,
-                        clave_hash=u.clave_hash,
-                        rol=u.rol,
-                        activo=u.activo,
-                        creado_en=u.creado_en,
+                existente_por_id = s_local.get(Usuario, u.id)
+                if existente_por_id is not None:
+                    existente_por_id.identificador = u.identificador
+                    existente_por_id.nombre = u.nombre
+                    existente_por_id.clave_hash = u.clave_hash
+                    existente_por_id.rol = u.rol
+                    existente_por_id.activo = u.activo
+                else:
+                    s_local.add(
+                        Usuario(
+                            id=u.id,
+                            identificador=u.identificador,
+                            nombre=u.nombre,
+                            clave_hash=u.clave_hash,
+                            rol=u.rol,
+                            activo=u.activo,
+                            creado_en=u.creado_en,
+                        )
                     )
-                )
                 sincronizados += 1
         s_local.commit()
     return sincronizados
@@ -251,11 +307,26 @@ class ServicioPersistencia:
         self._modo = modo
         self._bd_local = bd_local
         self._bd_nube = bd_nube
+        self._pendientes_replica_local: list[_InstantaneaEntidad] = []
 
     @property
     def modo(self) -> ModoBaseDatos:
         """Modo de operacion configurado (LOCAL o NUBE)."""
         return self._modo
+
+    @property
+    def tiene_replica_local_pendiente(self) -> bool:
+        """Indica si quedaron instantaneas confirmadas en la nube pendientes de replicar en local."""
+        return bool(self._pendientes_replica_local)
+
+    def reintentar_replica_local(self) -> bool:
+        """Reintenta aplicar en BaseDeDatosLocal las instantaneas que fallaron previamente."""
+        if not self._pendientes_replica_local:
+            return True
+        pendientes = list(self._pendientes_replica_local)
+        self._pendientes_replica_local.clear()
+        self._replicar_instantaneas_en_local(pendientes)
+        return not self._pendientes_replica_local
 
     @contextmanager
     def sesion_lectura(self) -> Iterator[Session]:
@@ -406,10 +477,8 @@ class ServicioPersistencia:
                 sesion_nube.commit()
             except (OperationalError, InterfaceError) as exc:
                 error_nube = str(exc)
-                try:
+                with suppress(Exception):
                     rastreador_nube.cerrar_y_obtener_instantaneas()
-                except Exception:
-                    pass
                 sesion_nube.rollback()
                 sesion_nube.expunge_all()
                 logger.warning(
@@ -417,10 +486,8 @@ class ServicioPersistencia:
                     exc,
                 )
             except Exception:
-                try:
+                with suppress(Exception):
                     rastreador_nube.cerrar_y_obtener_instantaneas()
-                except Exception:
-                    pass
                 sesion_nube.rollback()
                 raise
             finally:
@@ -437,16 +504,13 @@ class ServicioPersistencia:
 
         return self._escribir_local_con_cola(operacion, motivo_error=error_nube)
 
-    def _replicar_instantaneas_en_local(
-        self, instantaneas: list[_InstantaneaEntidad]
+    def _aplicar_lote_en_local(
+        self, lote: list[_InstantaneaEntidad]
     ) -> None:
-        """Replica en BaseDeDatosLocal las instantaneas confirmadas en BaseDeDatosNube."""
-        if not instantaneas:
-            return
-
+        """Aplica un lote de instantaneas dentro de una transaccion en BaseDeDatosLocal."""
         sesion_local = self._bd_local.crear_sesion()
         try:
-            for indice, inst in enumerate(instantaneas, start=1):
+            for indice, inst in enumerate(lote, start=1):
                 _aplicar_instantanea_en_sesion(
                     sesion=sesion_local,
                     tabla=inst.tabla,
@@ -456,20 +520,47 @@ class ServicioPersistencia:
                     sesion_local.flush()
             sesion_local.flush()
             sesion_local.commit()
-        except Exception as exc:
+        except Exception:
             sesion_local.rollback()
-            logger.warning(
-                "Fallo la replicacion inmediata hacia BaseDeDatosLocal (%s). "
-                "La operacion principal en BaseDeDatosNube ya fue confirmada.",
-                exc,
-            )
-            if self._bd_nube is not None and "violates foreign key constraint" in str(exc).lower():
-                try:
-                    sincronizar_usuarios_base_nube(self._bd_local, self._bd_nube)
-                except Exception:
-                    pass
+            raise
         finally:
             sesion_local.close()
+
+    def _replicar_instantaneas_en_local(
+        self, instantaneas: list[_InstantaneaEntidad]
+    ) -> None:
+        """Replica en BaseDeDatosLocal las instantaneas confirmadas en BaseDeDatosNube."""
+        lote = [*self._pendientes_replica_local, *instantaneas]
+        if not lote:
+            return
+        self._pendientes_replica_local.clear()
+
+        try:
+            self._aplicar_lote_en_local(lote)
+        except Exception as exc:
+            if (
+                self._bd_nube is not None
+                and "violates foreign key constraint" in str(exc).lower()
+            ):
+                with suppress(Exception):
+                    sincronizar_usuarios_base_nube(self._bd_local, self._bd_nube)
+                try:
+                    self._aplicar_lote_en_local(lote)
+                    logger.info(
+                        "Replicacion hacia BaseDeDatosLocal recuperada tras sincronizar usuarios desde la nube."
+                    )
+                    return
+                except Exception as exc_reintento:
+                    exc = exc_reintento
+
+            self._pendientes_replica_local.extend(lote)
+            logger.error(
+                "Fallo la replicacion inmediata hacia BaseDeDatosLocal (%s). "
+                "La operacion principal en BaseDeDatosNube ya fue confirmada; "
+                "quedaron %d instantanea(s) pendientes de reconciliacion local.",
+                exc,
+                len(self._pendientes_replica_local),
+            )
 
     def _escribir_local_con_cola(
         self,
@@ -501,10 +592,8 @@ class ServicioPersistencia:
             )
             return resultado
         except Exception:
-            try:
+            with suppress(Exception):
                 rastreador_local.cerrar_y_obtener_instantaneas()
-            except Exception:
-                pass
             sesion_local.rollback()
             raise
         finally:

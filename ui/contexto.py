@@ -185,7 +185,7 @@ def solicitar_confirmacion_accion(
         dialogo = crear_dialogo_confirmacion(parent, titulo, mensaje)
         dialogo.exec()
         boton_confirmar = dialogo.property("boton_confirmar")
-        return dialogo.clickedButton() == boton_confirmar
+        return bool(dialogo.clickedButton() == boton_confirmar)
 
     return True
 

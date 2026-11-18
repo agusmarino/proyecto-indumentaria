@@ -10,16 +10,11 @@ import tempfile
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import create_engine, text
 
 from acceso_datos import (
-    Comprobante,
-    ItemVenta,
-    Pago,
     ProveedorBaseDatosLocal,
     ServicioPersistencia,
-    Stock,
-    Venta,
     ejecutar_migraciones,
     revertir_migraciones,
 )
@@ -40,26 +35,17 @@ from logica.usuarios import (
     ServicioUsuarios,
 )
 from logica.ventas import (
-    DatosPagoVenta,
     DobleEmisionComprobantes,
     DobleImpresion,
-    ErrorCambioEnCursoNoEncontrado,
     ErrorCambioMenorAlSaldo,
     ErrorCancelacionCambioConNotaCreditoEmitida,
-    ErrorDatosVentaInvalidos,
     ErrorEmisionFacturaARCA,
     ErrorEmisionNotaCreditoARCA,
-    ErrorPagoExcedeTotal,
-    ErrorPagoInsuficiente,
-    ErrorPagoInvalidoVenta,
-    ErrorPrendaDevueltaInvalida,
     ErrorPrendaYaDevuelta,
-    ErrorProductoNoDisponibleVenta,
     ErrorStockInsuficienteVenta,
     ErrorVentaNoEncontrada,
     ErrorVentaYaAnulada,
     GestionVentas,
-    ItemVentaEntrada,
     ServicioVentas,
     TipoComprobanteVenta,
 )

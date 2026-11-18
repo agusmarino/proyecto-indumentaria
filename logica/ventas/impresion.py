@@ -70,7 +70,7 @@ def _normalizar_tipo_comprobante_str(
     if isinstance(tipo, TipoComprobanteVenta):
         return tipo.value
     if hasattr(tipo, "value"):
-        return str(getattr(tipo, "value")).strip().lower()
+        return str(tipo.value).strip().lower()
     return str(tipo).strip().lower()
 
 
@@ -519,7 +519,7 @@ def crear_dispositivo_usb_escpos(
         )
     try:
         modulo_printer = importlib.import_module("escpos.printer")
-        clase_usb = getattr(modulo_printer, "Usb")
+        clase_usb = modulo_printer.Usb
     except Exception as exc:
         raise ErrorImpresionComprobante(
             f"No se pudo cargar la libreria de impresion python-escpos: {exc}"

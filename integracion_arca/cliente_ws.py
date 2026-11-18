@@ -2,6 +2,7 @@
 
 import base64
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 import json
@@ -18,8 +19,11 @@ from cryptography.hazmat.primitives.serialization import pkcs7
 
 from configuracion import (
     ENTORNO_ARCA_HOMOLOGACION,
+    ENTORNO_ARCA_PRODUCCION,
     URL_WSAA_HOMOLOGACION,
+    URL_WSAA_PRODUCCION,
     URL_WSFEV1_HOMOLOGACION,
+    URL_WSFEV1_PRODUCCION,
     ZONA_HORARIA,
 )
 from integracion_arca.errores import (
@@ -27,7 +31,6 @@ from integracion_arca.errores import (
     ErrorComprobanteRechazadoARCA,
     ErrorComunicacionARCA,
     ErrorConfiguracionARCA,
-    ErrorDatosComprobanteARCA,
 )
 from integracion_arca.modelos import (
     CODIGO_CONCEPTO_PRODUCTOS_ARCA,
@@ -113,7 +116,7 @@ def construir_xml_tra(
     ET.SubElement(raiz, "service").text = servicio.strip()
 
     cuerpo = ET.tostring(raiz, encoding="utf-8", xml_declaration=True)
-    return cuerpo
+    return bytes(cuerpo)
 
 
 def firmar_tra_cms(
@@ -173,27 +176,36 @@ def _transporte_soap_http(
     soap_action: str,
     cuerpo_xml: bytes,
     timeout_segundos: float,
+    *,
+    permitir_seclevel_legacy: bool = True,
 ) -> bytes:
     """Envia una peticion SOAP 1.1 por HTTPS usando urllib.request de la biblioteca estandar."""
-    contexto_ssl = ssl.create_default_context()
-    # Compatibilidad con servidores gubernamentales que utilicen parametros DH clasicos en homologacion
-    try:
-        contexto_ssl.set_ciphers("DEFAULT:@SECLEVEL=1")
-    except ssl.SSLError:
-        pass
-
     cabeceras = {
         "Content-Type": "text/xml; charset=utf-8",
         "SOAPAction": f'"{soap_action}"' if soap_action else '""',
     }
-    peticion = Request(
-        url=url, data=cuerpo_xml, headers=cabeceras, method="POST"
-    )
-    try:
+
+    def _enviar(contexto_ssl: ssl.SSLContext) -> bytes:
+        peticion = Request(
+            url=url, data=cuerpo_xml, headers=cabeceras, method="POST"
+        )
         with urlopen(
             peticion, timeout=timeout_segundos, context=contexto_ssl
         ) as respuesta:
-            return respuesta.read()
+            return bytes(respuesta.read())
+
+    contexto_ssl = ssl.create_default_context()
+    try:
+        try:
+            return _enviar(contexto_ssl)
+        except ssl.SSLError:
+            if not permitir_seclevel_legacy:
+                raise
+            # Compatibilidad con servidores gubernamentales que utilicen parametros DH clasicos en homologacion
+            contexto_legacy = ssl.create_default_context()
+            with suppress(ssl.SSLError):
+                contexto_legacy.set_ciphers("DEFAULT:@SECLEVEL=1")
+            return _enviar(contexto_legacy)
     except HTTPError as exc:
         # En SOAP 1.1, un Fault suele venir con HTTP 500 y cuerpo XML util para diagnosticar
         try:
@@ -220,7 +232,7 @@ def _transporte_soap_http(
 
 
 class ClienteServiciosWebARCA:
-    """Implementacion directa de ``ServiciosWebARCA`` contra el entorno de homologacion de ARCA."""
+    """Implementacion directa de ``ServiciosWebARCA`` contra los servicios web de ARCA (homologacion o produccion habilitada)."""
 
     def __init__(
         self,
@@ -229,24 +241,57 @@ class ClienteServiciosWebARCA:
         ruta_certificado: Path | str,
         ruta_clave_privada: Path | str,
         entorno: str = ENTORNO_ARCA_HOMOLOGACION,
-        url_wsaa: str = URL_WSAA_HOMOLOGACION,
-        url_wsfev1: str = URL_WSFEV1_HOMOLOGACION,
+        url_wsaa: str | None = None,
+        url_wsfev1: str | None = None,
         timeout_segundos: float = 15.0,
         ruta_cache_ta: Path | str | None = None,
         transporte_soap: TransporteSOAP | None = None,
+        permitir_produccion: bool = False,
     ) -> None:
         entorno_limpio = entorno.strip().lower()
-        if entorno_limpio != ENTORNO_ARCA_HOMOLOGACION:
+        if entorno_limpio not in {ENTORNO_ARCA_HOMOLOGACION, ENTORNO_ARCA_PRODUCCION}:
             raise ErrorConfiguracionARCA(
-                f"Solo se permite operar en el entorno '{ENTORNO_ARCA_HOMOLOGACION}'. "
-                f"Se recibio: '{entorno}'."
+                f"Entorno de ARCA invalido: '{entorno}'. "
+                f"Valores admitidos: '{ENTORNO_ARCA_HOMOLOGACION}' o '{ENTORNO_ARCA_PRODUCCION}'."
+            )
+        if entorno_limpio == ENTORNO_ARCA_PRODUCCION and not permitir_produccion:
+            raise ErrorConfiguracionARCA(
+                f"Solo se permite operar en el entorno '{ENTORNO_ARCA_HOMOLOGACION}' "
+                "sin habilitacion explicita de produccion (permitir_produccion=True)."
             )
 
-        url_wsaa_limpia = url_wsaa.strip()
-        url_wsfev1_limpia = url_wsfev1.strip()
-        if "homo" not in url_wsaa_limpia.lower() or "homo" not in url_wsfev1_limpia.lower():
+        url_wsaa_limpia = (
+            url_wsaa.strip()
+            if url_wsaa is not None
+            else (
+                URL_WSAA_PRODUCCION
+                if entorno_limpio == ENTORNO_ARCA_PRODUCCION
+                else URL_WSAA_HOMOLOGACION
+            )
+        )
+        url_wsfev1_limpia = (
+            url_wsfev1.strip()
+            if url_wsfev1 is not None
+            else (
+                URL_WSFEV1_PRODUCCION
+                if entorno_limpio == ENTORNO_ARCA_PRODUCCION
+                else URL_WSFEV1_HOMOLOGACION
+            )
+        )
+        if entorno_limpio == ENTORNO_ARCA_HOMOLOGACION:
+            if (
+                "homo" not in url_wsaa_limpia.lower()
+                or "homo" not in url_wsfev1_limpia.lower()
+            ):
+                raise ErrorConfiguracionARCA(
+                    "Las URLs de WSAA y WSFEv1 deben corresponder exclusivamente al entorno de homologacion de ARCA."
+                )
+        elif (
+            "homo" in url_wsaa_limpia.lower()
+            or "homo" in url_wsfev1_limpia.lower()
+        ):
             raise ErrorConfiguracionARCA(
-                "Las URLs de WSAA y WSFEv1 deben corresponder exclusivamente al entorno de homologacion de ARCA."
+                "No se pueden utilizar URLs de homologacion cuando el entorno de ARCA esta en produccion."
             )
 
         cuit_limpio = "".join(c for c in str(cuit) if c.isdigit())
@@ -266,7 +311,17 @@ class ClienteServiciosWebARCA:
             Path(ruta_cache_ta) if ruta_cache_ta is not None else None
         )
         self._transporte_soap: TransporteSOAP = (
-            transporte_soap if transporte_soap is not None else _transporte_soap_http
+            transporte_soap
+            if transporte_soap is not None
+            else lambda url, action, xml, timeout: _transporte_soap_http(
+                url,
+                action,
+                xml,
+                timeout,
+                permitir_seclevel_legacy=(
+                    entorno_limpio == ENTORNO_ARCA_HOMOLOGACION
+                ),
+            )
         )
         self._cache_credenciales: dict[str, CredencialesWSAA] = {}
 
@@ -311,7 +366,7 @@ class ClienteServiciosWebARCA:
             "</wsaa:loginCms>"
             "</soapenv:Body>"
             "</soapenv:Envelope>"
-        ).encode("utf-8")
+        ).encode()
 
         logger.info(
             "Solicitando Ticket de Acceso a WSAA Homologacion para servicio '%s' (CUIT %s).",
@@ -359,7 +414,7 @@ class ClienteServiciosWebARCA:
             "</ar:FECompUltimoAutorizado>"
             "</soapenv:Body>"
             "</soapenv:Envelope>"
-        ).encode("utf-8")
+        ).encode()
 
         accion_soap = f"{_NS_FEV1}FECompUltimoAutorizado"
         respuesta_bytes = self._transporte_soap(
@@ -465,7 +520,7 @@ class ClienteServiciosWebARCA:
             "</ar:FECAESolicitar>"
             "</soapenv:Body>"
             "</soapenv:Envelope>"
-        ).encode("utf-8")
+        ).encode()
 
         accion_soap = f"{_NS_FEV1}FECAESolicitar"
         respuesta_bytes = self._transporte_soap(

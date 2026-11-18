@@ -43,7 +43,6 @@ from logica.ventas import (
     DatosPagoVenta,
     DobleEmisionComprobantes,
     DobleImpresion,
-    ErrorComprobanteNoSoportado,
     ErrorDatosVentaInvalidos,
     ErrorPagoExcedeTotal,
     ErrorPagoInsuficiente,

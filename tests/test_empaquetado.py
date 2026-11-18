@@ -16,7 +16,6 @@ from sqlalchemy import inspect
 
 from acceso_datos import (
     asegurar_base_datos_existe,
-    inicializar_base_datos,
     obtener_ruta_migraciones,
 )
 from configuracion import (

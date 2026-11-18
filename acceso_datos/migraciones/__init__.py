@@ -18,7 +18,7 @@ _PATRON_NOMBRE_BD = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 def obtener_ruta_migraciones() -> Path:
     """Devuelve el directorio de migraciones (en codigo fuente o dentro del bundle PyInstaller)."""
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
-        ruta_bundle = Path(getattr(sys, "_MEIPASS")) / "acceso_datos" / "migraciones"
+        ruta_bundle = Path(sys._MEIPASS) / "acceso_datos" / "migraciones"
         if ruta_bundle.exists():
             return ruta_bundle
     return Path(__file__).resolve().parent

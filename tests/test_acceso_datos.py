@@ -38,8 +38,9 @@ from acceso_datos import (
     crear_proveedores_desde_configuracion,
     ejecutar_migraciones,
     revertir_migraciones,
+    sincronizar_usuarios_base_nube,
 )
-from configuracion import Configuracion, ModoBaseDatos, ZONA_HORARIA
+from configuracion import Configuracion, ModoBaseDatos
 
 
 @pytest.fixture(scope="module")
@@ -555,3 +556,121 @@ def test_restricciones_integridad_esquema(bases_migradas: tuple[str, str]) -> No
             )
     finally:
         bd_local.cerrar()
+
+
+def test_sincronizar_usuarios_nube_reasigna_id_con_referencias_fk(
+    bases_migradas: tuple[str, str],
+) -> None:
+    """Verifica que sincronizar_usuarios_base_nube reasigne FKs locales si cambia el UUID del usuario en la nube."""
+    import uuid
+
+    url_local, url_nube = bases_migradas
+    bd_local = ProveedorBaseDatosLocal(url_local)
+    bd_nube = ProveedorBaseDatosNube(url_nube)
+
+    try:
+        id_local = uuid.uuid4()
+        id_nube = uuid.uuid4()
+        with bd_local.crear_sesion() as s_local:
+            u_local = Usuario(
+                id=id_local,
+                identificador="usuario_colision",
+                nombre="Nombre Local",
+                clave_hash="hash_local",
+                rol="vendedor",
+                activo=True,
+            )
+            s_local.add(u_local)
+            s_local.flush()
+            jornada = JornadaCaja(
+                monto_inicial_efectivo=Decimal("1000.00"),
+                usuario_apertura_id=id_local,
+                abierta=False,
+            )
+            s_local.add(jornada)
+            s_local.commit()
+            jornada_id = jornada.id
+
+        with bd_nube.crear_sesion() as s_nube:
+            s_nube.add(
+                Usuario(
+                    id=id_nube,
+                    identificador="usuario_colision",
+                    nombre="Nombre Nube",
+                    clave_hash="hash_nube",
+                    rol="administrador",
+                    activo=True,
+                )
+            )
+            s_nube.commit()
+
+        sincronizados = sincronizar_usuarios_base_nube(bd_local, bd_nube)
+        assert sincronizados == 1
+
+        with bd_local.crear_sesion() as s_local:
+            u_act = s_local.scalar(
+                select(Usuario).where(Usuario.identificador == "usuario_colision")
+            )
+            assert u_act is not None
+            assert u_act.id == id_nube
+            assert u_act.nombre == "Nombre Nube"
+            assert u_act.rol == "administrador"
+            jornada_act = s_local.get(JornadaCaja, jornada_id)
+            assert jornada_act is not None
+            assert jornada_act.usuario_apertura_id == id_nube
+    finally:
+        bd_local.cerrar()
+        bd_nube.cerrar()
+
+
+def test_replica_local_fallida_se_encola_y_recupera(
+    bases_migradas: tuple[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifica que si falla la replica inmediata nube->local, las instantaneas queden pendientes y se recuperen al reintentar."""
+    url_local, url_nube = bases_migradas
+    bd_local = ProveedorBaseDatosLocal(url_local)
+    bd_nube = ProveedorBaseDatosNube(url_nube)
+    servicio = ServicioPersistencia(
+        modo=ModoBaseDatos.NUBE, bd_local=bd_local, bd_nube=bd_nube
+    )
+
+    try:
+        original_aplicar = servicio._aplicar_lote_en_local
+
+        def _fallar_una_vez(_lote: object) -> None:
+            raise OperationalError("Fallo transitorio local", None, Exception("disk"))
+
+        monkeypatch.setattr(servicio, "_aplicar_lote_en_local", _fallar_una_vez)
+
+        def _crear_prod(sesion: Session) -> None:
+            sesion.add(
+                Producto(
+                    codigo="REPL-REC-1",
+                    nombre="Campera Reconciliada",
+                    categoria="Abrigos",
+                    talle="L",
+                    precio_compra=Decimal("10000.00"),
+                    precio_venta=Decimal("22000.00"),
+                    activo=True,
+                )
+            )
+
+        servicio.ejecutar_escritura(_crear_prod)
+        assert servicio.tiene_replica_local_pendiente is True
+
+        with bd_local.crear_sesion() as s_local:
+            assert s_local.get(Producto, "REPL-REC-1") is None
+
+        monkeypatch.setattr(servicio, "_aplicar_lote_en_local", original_aplicar)
+        recuperado = servicio.reintentar_replica_local()
+        assert recuperado is True
+        assert servicio.tiene_replica_local_pendiente is False
+
+        with bd_local.crear_sesion() as s_local:
+            prod_local = s_local.get(Producto, "REPL-REC-1")
+            assert prod_local is not None
+            assert prod_local.nombre == "Campera Reconciliada"
+    finally:
+        bd_local.cerrar()
+        bd_nube.cerrar()

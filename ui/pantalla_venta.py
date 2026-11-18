@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSpinBox,
     QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -38,6 +37,14 @@ from logica.ventas import (
     ErrorVentas,
     TipoComprobanteVenta,
 )
+from ui.componentes import (
+    actualizar_estado_combo_promocion,
+    actualizar_estado_documento_comprador,
+    cargar_y_poblar_promociones,
+    leer_documento_comprador,
+    poblar_tabla_items_venta,
+    poblar_tabla_pagos_venta,
+)
 from ui.contexto import (
     DOC_TIPO_CONSUMIDOR_FINAL,
     DOC_TIPO_CUIT,
@@ -48,9 +55,7 @@ from ui.contexto import (
     construir_sugerencias_catalogo,
     etiqueta_medio_pago,
     formatear_moneda,
-    normalizar_codigo_lector,
     parsear_decimal,
-    parsear_entero,
     resolver_codigo_desde_entrada_catalogo,
 )
 from ui.estilos import (
@@ -59,6 +64,7 @@ from ui.estilos import (
     estilizar_titulo_pantalla,
     mostrar_mensaje_estado,
 )
+from ui.trabajadores import ejecutar_en_segundo_plano
 
 logger = logging.getLogger("indumentaria.ui.venta")
 
@@ -82,6 +88,7 @@ class PantallaRealizarVenta(QWidget):
         self.ultima_venta_confirmada: DatosVenta | None = None
         self.codigo_bloqueado_stock: str | None = None
         self.promociones_vigentes: list[DatosPromocion] = []
+        self.ejecucion_asincrona: bool | None = None
         self.ultimo_error: str = ""
         self.ultimo_mensaje: str = ""
 
@@ -360,14 +367,16 @@ class PantallaRealizarVenta(QWidget):
         )
         estilizar_boton(self.boton_reintentar_arca, "advertencia")
         self.boton_reintentar_arca.clicked.connect(
-            self.reintentar_confirmacion_factura_b
+            lambda: self._disparar_confirmacion_venta(
+                tipo_comprobante_forzado=TipoComprobanteVenta.FACTURA_B
+            )
         )
         self.boton_emitir_ticket_contingencia = QPushButton(
             "Emitir Ticket no fiscal", self.grupo_contingencia_arca
         )
         estilizar_boton(self.boton_emitir_ticket_contingencia, "secundario")
         self.boton_emitir_ticket_contingencia.clicked.connect(
-            self.confirmar_como_ticket_no_fiscal
+            self._disparar_ticket_contingencia
         )
         fila_arca.addWidget(self.etiqueta_falla_arca, stretch=1)
         fila_arca.addWidget(self.boton_reintentar_arca)
@@ -386,7 +395,9 @@ class PantallaRealizarVenta(QWidget):
             "Confirmar venta (F10)", self
         )
         estilizar_boton(self.boton_confirmar_venta, "exito")
-        self.boton_confirmar_venta.clicked.connect(self.confirmar_venta_actual)
+        self.boton_confirmar_venta.clicked.connect(
+            lambda: self._disparar_confirmacion_venta(tipo_comprobante_forzado=None)
+        )
 
         self.boton_cancelar_venta = QPushButton("Cancelar venta (Esc)", self)
         estilizar_boton(self.boton_cancelar_venta, "peligro")
@@ -425,12 +436,16 @@ class PantallaRealizarVenta(QWidget):
         self.atajo_f6.activated.connect(self.activar_atajo_foco_pago)
 
         self.atajo_f10 = QShortcut(QKeySequence(Qt.Key.Key_F10), self)
-        self.atajo_f10.activated.connect(self.confirmar_venta_actual)
+        self.atajo_f10.activated.connect(
+            lambda: self._disparar_confirmacion_venta(tipo_comprobante_forzado=None)
+        )
 
         self.atajo_ctrl_enter = QShortcut(
             QKeySequence("Ctrl+Return"), self
         )
-        self.atajo_ctrl_enter.activated.connect(self.confirmar_venta_actual)
+        self.atajo_ctrl_enter.activated.connect(
+            lambda: self._disparar_confirmacion_venta(tipo_comprobante_forzado=None)
+        )
 
         self.atajo_esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         self.atajo_esc.activated.connect(self.cancelar_venta_actual)
@@ -472,41 +487,19 @@ class PantallaRealizarVenta(QWidget):
 
     def cargar_promociones_vigentes(self) -> list[DatosPromocion]:
         """Carga las promociones vigentes para ofrecerlas cuando se elige credito en cuotas (CU 6.1 paso 5b)."""
-        try:
-            promociones = self._contexto.gestion_ventas.listar_promociones(
-                actor_id=self._usuario.id,
-                solo_vigentes=True,
-            )
-        except (ErrorVentas, ErrorUsuarios):
-            promociones = []
-
-        self.promociones_vigentes = promociones
-        promo_previa = self.combo_promocion.currentData()
-        self.combo_promocion.clear()
-        if not promociones:
-            self.combo_promocion.addItem("Sin promociones vigentes", "")
-        else:
-            for promo in promociones:
-                etiqueta = (
-                    f"{promo.nombre} ({promo.cuotas} cuotas - "
-                    f"+{promo.porcentaje_recargo:.2f}%)"
-                )
-                self.combo_promocion.addItem(etiqueta, str(promo.id))
-            if promo_previa:
-                idx = self.combo_promocion.findData(str(promo_previa))
-                if idx >= 0:
-                    self.combo_promocion.setCurrentIndex(idx)
-
+        self.promociones_vigentes = cargar_y_poblar_promociones(
+            self._contexto.gestion_ventas,
+            self._usuario.id,
+            self.combo_promocion,
+        )
         self._al_cambiar_medio_pago()
-        return promociones
+        return self.promociones_vigentes
 
     def _al_cambiar_medio_pago(self) -> None:
-        medio_valor = str(
-            self.combo_medio_pago.currentData() or MedioPago.EFECTIVO.value
-        )
-        es_cuotas = medio_valor == MedioPago.CREDITO_CUOTAS.value
-        self.combo_promocion.setEnabled(
-            es_cuotas and bool(self.promociones_vigentes)
+        actualizar_estado_combo_promocion(
+            self.combo_medio_pago,
+            self.combo_promocion,
+            self.promociones_vigentes,
         )
 
     # =========================================================================
@@ -860,20 +853,10 @@ class PantallaRealizarVenta(QWidget):
         return actualizada
 
     def _al_cambiar_doc_tipo(self) -> None:
-        doc_tipo = int(
-            self.combo_doc_tipo.currentData() or DOC_TIPO_CONSUMIDOR_FINAL
+        debe_sincronizar = actualizar_estado_documento_comprador(
+            self.combo_doc_tipo, self.campo_doc_nro
         )
-        if doc_tipo == DOC_TIPO_CONSUMIDOR_FINAL:
-            self.campo_doc_nro.setText("0")
-            self.campo_doc_nro.setEnabled(False)
-        else:
-            self.campo_doc_nro.setEnabled(True)
-            if self.campo_doc_nro.text().strip() == "0":
-                self.campo_doc_nro.clear()
-        if self.venta_en_curso is not None and (
-            doc_tipo == DOC_TIPO_CONSUMIDOR_FINAL
-            or self.campo_doc_nro.text().strip()
-        ):
+        if self.venta_en_curso is not None and debe_sincronizar:
             self._sincronizar_comprobante_en_logica()
 
     def _al_cambiar_combo_comprobante(self) -> None:
@@ -881,23 +864,11 @@ class PantallaRealizarVenta(QWidget):
             self._sincronizar_comprobante_en_logica()
 
     def _leer_documento_comprador(self) -> tuple[int, int] | None:
-        doc_tipo = int(
-            self.combo_doc_tipo.currentData() or DOC_TIPO_CONSUMIDOR_FINAL
+        return leer_documento_comprador(
+            self.combo_doc_tipo,
+            self.campo_doc_nro,
+            al_error=self._mostrar_error,
         )
-        if doc_tipo == DOC_TIPO_CONSUMIDOR_FINAL:
-            return doc_tipo, 0
-        texto_bruto = self.campo_doc_nro.text().strip()
-        texto_limpio = (
-            texto_bruto.replace("-", "").replace(".", "").replace(" ", "")
-        )
-        if not texto_limpio:
-            texto_limpio = "0"
-        try:
-            doc_nro = parsear_entero(texto_limpio, "numero de documento")
-        except ValueError as exc:
-            self._mostrar_error(str(exc))
-            return None
-        return doc_tipo, doc_nro
 
     def _sincronizar_comprobante_en_logica(self) -> DatosVentaEnCurso | None:
         """Paso 4: Selecciona el comprobante en la venta en curso."""
@@ -1030,11 +1001,11 @@ class PantallaRealizarVenta(QWidget):
             tipo_comprobante_forzado=TipoComprobanteVenta.TICKET_NO_FISCAL
         )
 
-    def _ejecutar_confirmacion_venta(
+    def _preparar_parametros_confirmacion(
         self,
         *,
         tipo_comprobante_forzado: TipoComprobanteVenta | None,
-    ) -> DatosVenta | None:
+    ) -> tuple[UUID, int, int, TipoComprobanteVenta] | None:
         if self.venta_en_curso is None:
             self._mostrar_error("No hay ninguna venta en curso para confirmar.")
             return None
@@ -1054,28 +1025,12 @@ class PantallaRealizarVenta(QWidget):
                 )
             )
         )
-
         self.grupo_contingencia_arca.setVisible(False)
+        return self.venta_en_curso.id, doc_tipo, doc_nro, tipo_comp
 
-        try:
-            venta_confirmada = self._contexto.gestion_ventas.confirmar_venta(
-                self.venta_en_curso.id,
-                actor_id=self._usuario.id,
-                tipo_comprobante=tipo_comp,
-                doc_tipo=doc_tipo,
-                doc_nro=doc_nro,
-            )
-        except ErrorEmisionFacturaARCA as exc:
-            logger.warning("Falla de ARCA al confirmar Factura B en UI: %s", exc)
-            self.etiqueta_falla_arca.setText(str(exc))
-            self.grupo_contingencia_arca.setVisible(True)
-            self._mostrar_error(str(exc))
-            return None
-        except (ErrorVentas, ErrorCaja, ErrorStock, ErrorUsuarios) as exc:
-            logger.warning("Rechazo al confirmar venta en UI: %s", exc)
-            self._mostrar_error(str(exc))
-            return None
-
+    def _procesar_exito_confirmacion_venta(
+        self, venta_confirmada: DatosVenta
+    ) -> DatosVenta:
         self.ultima_venta_confirmada = venta_confirmada
         self.venta_en_curso = None
         self._limpiar_vista_venta()
@@ -1089,6 +1044,98 @@ class PantallaRealizarVenta(QWidget):
         )
         self.venta_confirmada.emit(venta_confirmada)
         return venta_confirmada
+
+    def _procesar_error_confirmacion_venta(self, exc: Exception) -> None:
+        if isinstance(exc, ErrorEmisionFacturaARCA):
+            logger.warning("Falla de ARCA al confirmar Factura B en UI: %s", exc)
+            self.etiqueta_falla_arca.setText(str(exc))
+            self.grupo_contingencia_arca.setVisible(True)
+            self._mostrar_error(str(exc))
+        elif isinstance(exc, (ErrorVentas, ErrorCaja, ErrorStock, ErrorUsuarios)):
+            logger.warning("Rechazo al confirmar venta en UI: %s", exc)
+            self._mostrar_error(str(exc))
+        else:
+            logger.exception("Error inesperado al confirmar venta en UI: %s", exc)
+            self._mostrar_error(f"Error al confirmar la venta: {exc}")
+
+    def _disparar_ticket_contingencia(self) -> None:
+        indice = self.combo_comprobante.findData(
+            TipoComprobanteVenta.TICKET_NO_FISCAL.value
+        )
+        if indice >= 0:
+            self.combo_comprobante.setCurrentIndex(indice)
+        self._disparar_confirmacion_venta(
+            tipo_comprobante_forzado=TipoComprobanteVenta.TICKET_NO_FISCAL
+        )
+
+    def _disparar_confirmacion_venta(
+        self,
+        *,
+        tipo_comprobante_forzado: TipoComprobanteVenta | None,
+    ) -> None:
+        params = self._preparar_parametros_confirmacion(
+            tipo_comprobante_forzado=tipo_comprobante_forzado
+        )
+        if params is None:
+            return
+        venta_id, doc_tipo, doc_nro, tipo_comp = params
+        actor_id = self._usuario.id
+        mensaje_prog = (
+            "Emitiendo Factura B en ARCA y confirmando venta..."
+            if tipo_comp == TipoComprobanteVenta.FACTURA_B
+            else "Confirmando venta y generando comprobante..."
+        )
+        ejecucion_sincrona = (
+            None
+            if self.ejecucion_asincrona is None
+            else not self.ejecucion_asincrona
+        )
+        ejecutar_en_segundo_plano(
+            lambda: self._contexto.gestion_ventas.confirmar_venta(
+                venta_id,
+                actor_id=actor_id,
+                tipo_comprobante=tipo_comp,
+                doc_tipo=doc_tipo,
+                doc_nro=doc_nro,
+            ),
+            al_exito=lambda v: self._procesar_exito_confirmacion_venta(v),
+            al_error=self._procesar_error_confirmacion_venta,
+            controles_a_deshabilitar=(
+                self.boton_confirmar_venta,
+                self.boton_cancelar_venta,
+                self.boton_reintentar_arca,
+                self.boton_emitir_ticket_contingencia,
+            ),
+            mensaje_progreso=mensaje_prog,
+            etiqueta_estado=self.etiqueta_estado,
+            ejecucion_sincrona=ejecucion_sincrona,
+        )
+
+    def _ejecutar_confirmacion_venta(
+        self,
+        *,
+        tipo_comprobante_forzado: TipoComprobanteVenta | None,
+    ) -> DatosVenta | None:
+        params = self._preparar_parametros_confirmacion(
+            tipo_comprobante_forzado=tipo_comprobante_forzado
+        )
+        if params is None:
+            return None
+        venta_id, doc_tipo, doc_nro, tipo_comp = params
+
+        try:
+            venta_confirmada = self._contexto.gestion_ventas.confirmar_venta(
+                venta_id,
+                actor_id=self._usuario.id,
+                tipo_comprobante=tipo_comp,
+                doc_tipo=doc_tipo,
+                doc_nro=doc_nro,
+            )
+        except Exception as exc:  # noqa: BLE001
+            self._procesar_error_confirmacion_venta(exc)
+            return None
+
+        return self._procesar_exito_confirmacion_venta(venta_confirmada)
 
     def cancelar_venta_actual(self) -> None:
         """Extension 2c: Cancela la venta en curso sin registrar nada."""
@@ -1141,31 +1188,8 @@ class PantallaRealizarVenta(QWidget):
     def _actualizar_vista_venta_en_curso(
         self, venta: DatosVentaEnCurso
     ) -> None:
-        self.tabla_items.setRowCount(len(venta.items))
-        for fila, item in enumerate(venta.items):
-            valores = [
-                item.codigo_producto,
-                item.nombre,
-                item.talle,
-                str(item.cantidad),
-                formatear_moneda(item.precio_unitario),
-                formatear_moneda(item.subtotal),
-            ]
-            for col, texto in enumerate(valores):
-                self.tabla_items.setItem(fila, col, QTableWidgetItem(texto))
-
-        self.tabla_pagos.setRowCount(len(venta.pagos))
-        for fila, pago in enumerate(venta.pagos):
-            etiqueta = etiqueta_medio_pago(pago.medio_pago)
-            if pago.cuotas > 1:
-                etiqueta = (
-                    f"{etiqueta} ({pago.cuotas} cuotas, "
-                    f"recargo {formatear_moneda(pago.recargo)})"
-                )
-            self.tabla_pagos.setItem(fila, 0, QTableWidgetItem(etiqueta))
-            self.tabla_pagos.setItem(
-                fila, 1, QTableWidgetItem(formatear_moneda(pago.importe))
-            )
+        poblar_tabla_items_venta(self.tabla_items, venta.items)
+        poblar_tabla_pagos_venta(self.tabla_pagos, venta.pagos)
 
         segmento_recargo = (
             f"Recargo: {formatear_moneda(venta.recargo_total)} | "

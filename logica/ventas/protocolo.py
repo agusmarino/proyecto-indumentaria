@@ -13,6 +13,7 @@ from integracion_arca.modelos import (
     ComprobanteAsociadoARCA,
     ComprobanteEmitidoARCA,
 )
+from integracion_arca.protocolo import EmisionComprobantes
 from logica.caja.modelos import MedioPago
 from logica.stock.modelos import DatosAjusteStock
 from logica.ventas.modelos import (

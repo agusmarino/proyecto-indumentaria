@@ -29,6 +29,10 @@ class BaseDeDatosLocal(Protocol):
         """Verifica si la base de datos local responde correctamente."""
         ...
 
+    def cerrar(self) -> None:
+        """Libera los recursos de conexion de la base local."""
+        ...
+
 
 @runtime_checkable
 class BaseDeDatosNube(Protocol):
@@ -45,6 +49,10 @@ class BaseDeDatosNube(Protocol):
 
     def verificar_conexion(self) -> bool:
         """Verifica si la base de datos en la nube responde correctamente."""
+        ...
+
+    def cerrar(self) -> None:
+        """Libera los recursos de conexion de la base en la nube."""
         ...
 
 

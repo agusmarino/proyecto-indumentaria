@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol, cast, runtime_checkable
 from uuid import UUID
 
 from logica.stock.modelos import (
@@ -46,15 +46,15 @@ class GestionStock(Protocol):
             and callable(getattr(subclass, "poner_stock_en_cero", None))
         ):
             return True
-        atributos_protocolo = getattr(cls, "__protocol_attrs__", set())
+        atributos_protocolo: set[str] = getattr(cls, "__protocol_attrs__", set())
         for attr in atributos_protocolo:
             for base in subclass.__mro__:
                 if attr in base.__dict__:
                     if base.__dict__[attr] is None:
-                        return NotImplemented
+                        return cast(bool, NotImplemented)
                     break
             else:
-                return NotImplemented
+                return cast(bool, NotImplemented)
         return True
 
     def obtener_stock_actual(

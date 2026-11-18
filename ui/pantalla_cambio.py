@@ -41,6 +41,14 @@ from logica.ventas import (
     ErrorVentas,
     TipoComprobanteVenta,
 )
+from ui.componentes import (
+    actualizar_estado_combo_promocion,
+    actualizar_estado_documento_comprador,
+    cargar_y_poblar_promociones,
+    leer_documento_comprador,
+    poblar_tabla_items_venta,
+    poblar_tabla_pagos_venta,
+)
 from ui.contexto import (
     DOC_TIPO_CONSUMIDOR_FINAL,
     DOC_TIPO_CUIT,
@@ -51,7 +59,6 @@ from ui.contexto import (
     construir_sugerencias_catalogo,
     etiqueta_medio_pago,
     formatear_moneda,
-    normalizar_codigo_lector,
     parsear_decimal,
     parsear_entero,
     parsear_uuid,
@@ -63,6 +70,7 @@ from ui.estilos import (
     estilizar_titulo_pantalla,
     mostrar_mensaje_estado,
 )
+from ui.trabajadores import ejecutar_en_segundo_plano
 
 logger = logging.getLogger("indumentaria.ui.cambio")
 
@@ -85,6 +93,7 @@ class PantallaRealizarCambio(QWidget):
         self.cambio_en_curso: DatosCambioEnCurso | None = None
         self.ultimo_cambio_confirmado: DatosCambio | None = None
         self.promociones_vigentes: list[DatosPromocion] = []
+        self.ejecucion_asincrona: bool | None = None
         self.ultimo_error: str = ""
         self.ultimo_mensaje: str = ""
 
@@ -422,7 +431,7 @@ class PantallaRealizarCambio(QWidget):
         )
         estilizar_boton(self.boton_reintentar_cambio_arca, "advertencia")
         self.boton_reintentar_cambio_arca.clicked.connect(
-            self.reintentar_confirmacion_cambio
+            lambda: self._disparar_confirmacion_cambio(tipo_comprobante_forzado=None)
         )
         self.boton_ticket_nueva_venta_cambio = QPushButton(
             "Emitir Ticket no fiscal para nueva venta",
@@ -430,7 +439,7 @@ class PantallaRealizarCambio(QWidget):
         )
         estilizar_boton(self.boton_ticket_nueva_venta_cambio, "secundario")
         self.boton_ticket_nueva_venta_cambio.clicked.connect(
-            self.confirmar_cambio_con_ticket_no_fiscal
+            self._disparar_cambio_ticket_contingencia
         )
         fila_cont.addWidget(self.etiqueta_contingencia_cambio, stretch=1)
         fila_cont.addWidget(self.boton_reintentar_cambio_arca)
@@ -449,7 +458,9 @@ class PantallaRealizarCambio(QWidget):
             "Confirmar cambio", self
         )
         estilizar_boton(self.boton_confirmar_cambio, "exito")
-        self.boton_confirmar_cambio.clicked.connect(self.confirmar_cambio_actual)
+        self.boton_confirmar_cambio.clicked.connect(
+            lambda: self._disparar_confirmacion_cambio(tipo_comprobante_forzado=None)
+        )
         self.boton_cancelar_cambio = QPushButton("Cancelar cambio", self)
         estilizar_boton(self.boton_cancelar_cambio, "peligro")
         self.boton_cancelar_cambio.clicked.connect(self.cancelar_cambio_actual)
@@ -512,44 +523,19 @@ class PantallaRealizarCambio(QWidget):
 
     def cargar_promociones_vigentes(self) -> list[DatosPromocion]:
         """Carga las promociones vigentes para ofrecerlas cuando se paga la diferencia con credito en cuotas."""
-        try:
-            promociones = self._contexto.gestion_ventas.listar_promociones(
-                actor_id=self._usuario.id,
-                solo_vigentes=True,
-            )
-        except (ErrorVentas, ErrorUsuarios):
-            promociones = []
-
-        self.promociones_vigentes = promociones
-        promo_previa = self.combo_promocion_cambio.currentData()
-        self.combo_promocion_cambio.clear()
-        if not promociones:
-            self.combo_promocion_cambio.addItem(
-                "Sin promociones vigentes", ""
-            )
-        else:
-            for promo in promociones:
-                etiqueta = (
-                    f"{promo.nombre} ({promo.cuotas} cuotas - "
-                    f"+{promo.porcentaje_recargo:.2f}%)"
-                )
-                self.combo_promocion_cambio.addItem(etiqueta, str(promo.id))
-            if promo_previa:
-                idx = self.combo_promocion_cambio.findData(str(promo_previa))
-                if idx >= 0:
-                    self.combo_promocion_cambio.setCurrentIndex(idx)
-
+        self.promociones_vigentes = cargar_y_poblar_promociones(
+            self._contexto.gestion_ventas,
+            self._usuario.id,
+            self.combo_promocion_cambio,
+        )
         self._al_cambiar_medio_pago_cambio()
-        return promociones
+        return self.promociones_vigentes
 
     def _al_cambiar_medio_pago_cambio(self) -> None:
-        medio_valor = str(
-            self.combo_medio_pago_cambio.currentData()
-            or MedioPago.EFECTIVO.value
-        )
-        es_cuotas = medio_valor == MedioPago.CREDITO_CUOTAS.value
-        self.combo_promocion_cambio.setEnabled(
-            es_cuotas and bool(self.promociones_vigentes)
+        actualizar_estado_combo_promocion(
+            self.combo_medio_pago_cambio,
+            self.combo_promocion_cambio,
+            self.promociones_vigentes,
         )
 
     def _al_cambiar_modo_anterior_sistema(self, marcado: bool) -> None:
@@ -890,42 +876,18 @@ class PantallaRealizarCambio(QWidget):
         return actualizado
 
     def _al_cambiar_doc_tipo_cambio(self) -> None:
-        doc_tipo = int(
-            self.combo_doc_tipo_cambio.currentData()
-            or DOC_TIPO_CONSUMIDOR_FINAL
+        debe_sincronizar = actualizar_estado_documento_comprador(
+            self.combo_doc_tipo_cambio, self.campo_doc_nro_cambio
         )
-        if doc_tipo == DOC_TIPO_CONSUMIDOR_FINAL:
-            self.campo_doc_nro_cambio.setText("0")
-            self.campo_doc_nro_cambio.setEnabled(False)
-        else:
-            self.campo_doc_nro_cambio.setEnabled(True)
-            if self.campo_doc_nro_cambio.text().strip() == "0":
-                self.campo_doc_nro_cambio.clear()
-        if self.cambio_en_curso is not None and (
-            doc_tipo == DOC_TIPO_CONSUMIDOR_FINAL
-            or self.campo_doc_nro_cambio.text().strip()
-        ):
+        if self.cambio_en_curso is not None and debe_sincronizar:
             self._sincronizar_comprobante_cambio()
 
     def _leer_documento_comprador_cambio(self) -> tuple[int, int] | None:
-        doc_tipo = int(
-            self.combo_doc_tipo_cambio.currentData()
-            or DOC_TIPO_CONSUMIDOR_FINAL
+        return leer_documento_comprador(
+            self.combo_doc_tipo_cambio,
+            self.campo_doc_nro_cambio,
+            al_error=self._mostrar_error,
         )
-        if doc_tipo == DOC_TIPO_CONSUMIDOR_FINAL:
-            return doc_tipo, 0
-        texto_bruto = self.campo_doc_nro_cambio.text().strip()
-        texto_limpio = (
-            texto_bruto.replace("-", "").replace(".", "").replace(" ", "")
-        )
-        if not texto_limpio:
-            texto_limpio = "0"
-        try:
-            doc_nro = parsear_entero(texto_limpio, "numero de documento")
-        except ValueError as exc:
-            self._mostrar_error(str(exc))
-            return None
-        return doc_tipo, doc_nro
 
     def _sincronizar_comprobante_cambio(self) -> DatosCambioEnCurso | None:
         if self.cambio_en_curso is None:
@@ -1055,11 +1017,11 @@ class PantallaRealizarCambio(QWidget):
             tipo_comprobante_forzado=TipoComprobanteVenta.TICKET_NO_FISCAL
         )
 
-    def _ejecutar_confirmacion_cambio(
+    def _preparar_parametros_cambio(
         self,
         *,
         tipo_comprobante_forzado: TipoComprobanteVenta | None,
-    ) -> DatosCambio | None:
+    ) -> tuple[UUID, int, int, TipoComprobanteVenta] | None:
         if self.cambio_en_curso is None:
             self._mostrar_error("No hay ningun cambio en curso para confirmar.")
             return None
@@ -1079,40 +1041,12 @@ class PantallaRealizarCambio(QWidget):
                 )
             )
         )
-
         self.grupo_contingencia_arca_cambio.setVisible(False)
+        return self.cambio_en_curso.id, doc_tipo, doc_nro, tipo_comp
 
-        try:
-            resultado = self._contexto.gestion_ventas.confirmar_cambio(
-                self.cambio_en_curso.id,
-                actor_id=self._usuario.id,
-                tipo_comprobante=tipo_comp,
-                doc_tipo=doc_tipo,
-                doc_nro=doc_nro,
-            )
-        except ErrorEmisionNotaCreditoARCA as exc:
-            # Extension 10a: Para una Nota de Credito solo se ofrece reintentar
-            logger.warning("Falla de ARCA al emitir NC en cambio UI: %s", exc)
-            self.etiqueta_contingencia_cambio.setText(str(exc))
-            self.boton_reintentar_cambio_arca.setVisible(True)
-            self.boton_ticket_nueva_venta_cambio.setVisible(False)
-            self.grupo_contingencia_arca_cambio.setVisible(True)
-            self._mostrar_error(str(exc))
-            return None
-        except ErrorEmisionFacturaARCA as exc:
-            # Extension 11a: Para la nueva Factura B se ofrece reintentar o ticket no fiscal
-            logger.warning("Falla de ARCA al emitir nueva Factura B en cambio UI: %s", exc)
-            self.etiqueta_contingencia_cambio.setText(str(exc))
-            self.boton_reintentar_cambio_arca.setVisible(True)
-            self.boton_ticket_nueva_venta_cambio.setVisible(True)
-            self.grupo_contingencia_arca_cambio.setVisible(True)
-            self._mostrar_error(str(exc))
-            return None
-        except (ErrorVentas, ErrorCaja, ErrorStock, ErrorUsuarios) as exc:
-            logger.warning("Rechazo al confirmar cambio en UI: %s", exc)
-            self._mostrar_error(str(exc))
-            return None
-
+    def _procesar_exito_confirmacion_cambio(
+        self, resultado: DatosCambio
+    ) -> DatosCambio:
         self.ultimo_cambio_confirmado = resultado
         self.cambio_en_curso = None
         self.venta_origen_encontrada = None
@@ -1130,6 +1064,102 @@ class PantallaRealizarCambio(QWidget):
         )
         self.cambio_confirmado.emit(resultado)
         return resultado
+
+    def _procesar_error_confirmacion_cambio(self, exc: Exception) -> None:
+        if isinstance(exc, ErrorEmisionNotaCreditoARCA):
+            logger.warning("Falla de ARCA al emitir NC en cambio UI: %s", exc)
+            self.etiqueta_contingencia_cambio.setText(str(exc))
+            self.boton_reintentar_cambio_arca.setVisible(True)
+            self.boton_ticket_nueva_venta_cambio.setVisible(False)
+            self.grupo_contingencia_arca_cambio.setVisible(True)
+            self._mostrar_error(str(exc))
+        elif isinstance(exc, ErrorEmisionFacturaARCA):
+            logger.warning("Falla de ARCA al emitir nueva Factura B en cambio UI: %s", exc)
+            self.etiqueta_contingencia_cambio.setText(str(exc))
+            self.boton_reintentar_cambio_arca.setVisible(True)
+            self.boton_ticket_nueva_venta_cambio.setVisible(True)
+            self.grupo_contingencia_arca_cambio.setVisible(True)
+            self._mostrar_error(str(exc))
+        elif isinstance(exc, (ErrorVentas, ErrorCaja, ErrorStock, ErrorUsuarios)):
+            logger.warning("Rechazo al confirmar cambio en UI: %s", exc)
+            self._mostrar_error(str(exc))
+        else:
+            logger.exception("Error inesperado al confirmar cambio en UI: %s", exc)
+            self._mostrar_error(f"Error al confirmar el cambio: {exc}")
+
+    def _disparar_cambio_ticket_contingencia(self) -> None:
+        indice = self.combo_comprobante_cambio.findData(
+            TipoComprobanteVenta.TICKET_NO_FISCAL.value
+        )
+        if indice >= 0:
+            self.combo_comprobante_cambio.setCurrentIndex(indice)
+        self._disparar_confirmacion_cambio(
+            tipo_comprobante_forzado=TipoComprobanteVenta.TICKET_NO_FISCAL
+        )
+
+    def _disparar_confirmacion_cambio(
+        self,
+        *,
+        tipo_comprobante_forzado: TipoComprobanteVenta | None,
+    ) -> None:
+        params = self._preparar_parametros_cambio(
+            tipo_comprobante_forzado=tipo_comprobante_forzado
+        )
+        if params is None:
+            return
+        cambio_id, doc_tipo, doc_nro, tipo_comp = params
+        actor_id = self._usuario.id
+        ejecucion_sincrona = (
+            None
+            if self.ejecucion_asincrona is None
+            else not self.ejecucion_asincrona
+        )
+        ejecutar_en_segundo_plano(
+            lambda: self._contexto.gestion_ventas.confirmar_cambio(
+                cambio_id,
+                actor_id=actor_id,
+                tipo_comprobante=tipo_comp,
+                doc_tipo=doc_tipo,
+                doc_nro=doc_nro,
+            ),
+            al_exito=lambda r: self._procesar_exito_confirmacion_cambio(r),
+            al_error=self._procesar_error_confirmacion_cambio,
+            controles_a_deshabilitar=(
+                self.boton_confirmar_cambio,
+                self.boton_cancelar_cambio,
+                self.boton_reintentar_cambio_arca,
+                self.boton_ticket_nueva_venta_cambio,
+            ),
+            mensaje_progreso="Procesando cambio y comprobantes fiscales...",
+            etiqueta_estado=self.etiqueta_estado,
+            ejecucion_sincrona=ejecucion_sincrona,
+        )
+
+    def _ejecutar_confirmacion_cambio(
+        self,
+        *,
+        tipo_comprobante_forzado: TipoComprobanteVenta | None,
+    ) -> DatosCambio | None:
+        params = self._preparar_parametros_cambio(
+            tipo_comprobante_forzado=tipo_comprobante_forzado
+        )
+        if params is None:
+            return None
+        cambio_id, doc_tipo, doc_nro, tipo_comp = params
+
+        try:
+            resultado = self._contexto.gestion_ventas.confirmar_cambio(
+                cambio_id,
+                actor_id=self._usuario.id,
+                tipo_comprobante=tipo_comp,
+                doc_tipo=doc_tipo,
+                doc_nro=doc_nro,
+            )
+        except Exception as exc:  # noqa: BLE001
+            self._procesar_error_confirmacion_cambio(exc)
+            return None
+
+        return self._procesar_exito_confirmacion_cambio(resultado)
 
     def cancelar_cambio_actual(self) -> None:
         """Extension *a: Cancela el cambio en curso salvo que ya se haya emitido la NC."""
@@ -1183,35 +1213,8 @@ class PantallaRealizarCambio(QWidget):
             + (" (Emite NC B)" if cambio.requiere_nota_credito else "")
         )
 
-        self.tabla_items_nuevos.setRowCount(len(cambio.items_nuevos))
-        for fila, item in enumerate(cambio.items_nuevos):
-            valores = [
-                item.codigo_producto,
-                item.nombre,
-                item.talle,
-                str(item.cantidad),
-                formatear_moneda(item.precio_unitario),
-                formatear_moneda(item.subtotal),
-            ]
-            for col, texto in enumerate(valores):
-                self.tabla_items_nuevos.setItem(
-                    fila, col, QTableWidgetItem(texto)
-                )
-
-        self.tabla_pagos_cambio.setRowCount(len(cambio.pagos))
-        for fila, pago in enumerate(cambio.pagos):
-            etiqueta = etiqueta_medio_pago(pago.medio_pago)
-            if pago.cuotas > 1:
-                etiqueta = (
-                    f"{etiqueta} ({pago.cuotas} cuotas, "
-                    f"recargo {formatear_moneda(pago.recargo)})"
-                )
-            self.tabla_pagos_cambio.setItem(
-                fila, 0, QTableWidgetItem(etiqueta)
-            )
-            self.tabla_pagos_cambio.setItem(
-                fila, 1, QTableWidgetItem(formatear_moneda(pago.importe))
-            )
+        poblar_tabla_items_venta(self.tabla_items_nuevos, cambio.items_nuevos)
+        poblar_tabla_pagos_venta(self.tabla_pagos_cambio, cambio.pagos)
 
         segmento_recargo = (
             f"Recargo: {formatear_moneda(cambio.recargo_total)} | "

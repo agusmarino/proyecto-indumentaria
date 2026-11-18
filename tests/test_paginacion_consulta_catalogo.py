@@ -1,6 +1,6 @@
 """Pruebas unitarias para la paginacion en PantallaConsultarCatalogo."""
 
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from decimal import Decimal
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -32,7 +32,7 @@ def _crear_producto_prueba(indice: int) -> DatosProductoCatalogo:
         precio_compra=Decimal("800.00") + Decimal(indice * 5),
         stock=10 + indice,
         activo=True,
-        actualizado_en=datetime.now(timezone.utc),
+        actualizado_en=datetime.now(UTC),
     )
 
 
@@ -45,7 +45,7 @@ def _crear_usuario_prueba(
         nombre="Usuario Prueba",
         rol=rol,
         activo=True,
-        creado_en=datetime.now(timezone.utc),
+        creado_en=datetime.now(UTC),
     )
 
 

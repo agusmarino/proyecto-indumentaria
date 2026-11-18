@@ -2,7 +2,7 @@
 
 import logging
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFrame,
@@ -16,7 +16,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from configuracion import ModoBaseDatos, cargar_configuracion
+from configuracion import (
+    ENTORNO_ARCA_PRODUCCION,
+    ModoBaseDatos,
+    cargar_configuracion,
+)
 from logica.caja import DatosJornadaCaja
 from logica.usuarios import DatosUsuario, Permiso
 from ui.autenticacion import DialogoInicioSesion
@@ -176,7 +180,7 @@ class VentanaPrincipal(QMainWindow):
         self.etiqueta_estado_caja.setProperty("estado", "cerrada")
         self.etiqueta_estado_caja.setCursor(Qt.CursorShape.PointingHandCursor)
         self.etiqueta_estado_caja.setToolTip("Haga clic para abrir o cerrar caja")
-        self.etiqueta_estado_caja.mousePressEvent = self._al_hacer_clic_badge_caja
+        self.etiqueta_estado_caja.installEventFilter(self)
         fila_superior.addWidget(self.etiqueta_estado_caja)
 
         self.etiqueta_estado_arca = QLabel("🏛️ ARCA: Homologación", barra_superior)
@@ -404,9 +408,15 @@ class VentanaPrincipal(QMainWindow):
             if not self.ir_a_caso_de_uso(Permiso.ABRIR_CAJA):
                 self.ir_a_caso_de_uso(Permiso.CERRAR_CAJA)
 
-    def _al_hacer_clic_badge_caja(self, _event: object) -> None:
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         """Atajo al hacer clic sobre el badge de caja en la barra superior."""
-        self._atajo_caja_rapido()
+        if (
+            watched is self.etiqueta_estado_caja
+            and event.type() == QEvent.Type.MouseButtonPress
+        ):
+            self._atajo_caja_rapido()
+            return True
+        return super().eventFilter(watched, event)
 
     def _conectar_eventos_entre_pantallas(self) -> None:
         """Conecta desvio de stock 0 en venta con Ajustar stock y registro de jornadas con Informes."""
@@ -517,8 +527,13 @@ class VentanaPrincipal(QMainWindow):
             and cfg.arca_ruta_clave_privada.is_file()
         ):
             pto_vta = cfg.arca_punto_venta or 1
+            etiqueta_entorno = (
+                "Producción"
+                if cfg.arca_entorno == ENTORNO_ARCA_PRODUCCION
+                else "Homologación"
+            )
             self.etiqueta_estado_arca.setText(
-                f"🏛️ ARCA: Homologación (Pto. {pto_vta})"
+                f"🏛️ ARCA: {etiqueta_entorno} (Pto. {pto_vta})"
             )
         else:
             self.etiqueta_estado_arca.setText(

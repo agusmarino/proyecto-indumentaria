@@ -509,9 +509,8 @@ ESTILO_MENSAJE_EXITO: str = (
 def aplicar_tema_aplicacion(destino: QWidget | QApplication | None = None) -> None:
     """Aplica la hoja de estilos clara moderna a la QApplication activa o a un widget raiz."""
     app = QApplication.instance()
-    if isinstance(app, QApplication):
-        if app.styleSheet() != HOJA_ESTILOS_CLARA:
-            app.setStyleSheet(HOJA_ESTILOS_CLARA)
+    if isinstance(app, QApplication) and app.styleSheet() != HOJA_ESTILOS_CLARA:
+        app.setStyleSheet(HOJA_ESTILOS_CLARA)
     if isinstance(destino, QWidget) and not isinstance(app, QApplication):
         destino.setStyleSheet(HOJA_ESTILOS_CLARA)
 

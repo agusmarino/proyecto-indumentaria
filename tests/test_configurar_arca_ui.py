@@ -4,7 +4,6 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 import os
 from pathlib import Path
-import tempfile
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -14,28 +13,19 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from configuracion import (
-    ENTORNO_ARCA_HOMOLOGACION,
-    Configuracion,
-    ModoBaseDatos,
     ZONA_HORARIA,
     cargar_configuracion,
     copiar_certificado_a_directorio_datos,
     guardar_valores_env,
-    obtener_directorio_datos_aplicacion,
 )
 from integracion_arca import (
     SimuladorServiciosWebARCA,
     probar_conexion_arca,
 )
-from logica.caja import ServicioCaja
-from logica.catalogo import ServicioCatalogo
-from logica.informes import ServicioInformes
-from logica.stock import ServicioStock
-from logica.usuarios import DatosUsuario, Permiso, RolUsuario, ServicioUsuarios
-from logica.ventas import DobleEmisionComprobantes, DobleImpresion, ServicioVentas
+from logica.usuarios import DatosUsuario, Permiso, RolUsuario
+from logica.ventas import DobleEmisionComprobantes
 from ui.contexto import ContextoServiciosUI
 from ui.pantalla_configurar_arca import PantallaConfigurarARCA
-from ui.ventana_principal import VentanaPrincipal
 
 
 @pytest.fixture(scope="session")

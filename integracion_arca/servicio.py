@@ -7,8 +7,11 @@ from pathlib import Path
 
 from configuracion import (
     ENTORNO_ARCA_HOMOLOGACION,
+    ENTORNO_ARCA_PRODUCCION,
     URL_WSAA_HOMOLOGACION,
+    URL_WSAA_PRODUCCION,
     URL_WSFEV1_HOMOLOGACION,
+    URL_WSFEV1_PRODUCCION,
     ZONA_HORARIA,
     Configuracion,
     obtener_directorio_datos_aplicacion,
@@ -563,13 +566,25 @@ def probar_conexion_arca(
 
         from integracion_arca.cliente_ws import ClienteServiciosWebARCA
 
+        entorno_limpio = entorno.strip().lower()
+        url_wsaa_defecto = (
+            URL_WSAA_PRODUCCION
+            if entorno_limpio == ENTORNO_ARCA_PRODUCCION
+            else URL_WSAA_HOMOLOGACION
+        )
+        url_wsfev1_defecto = (
+            URL_WSFEV1_PRODUCCION
+            if entorno_limpio == ENTORNO_ARCA_PRODUCCION
+            else URL_WSFEV1_HOMOLOGACION
+        )
         cliente = ClienteServiciosWebARCA(
             cuit=cuit_limpio,
             ruta_certificado=cert_p,
             ruta_clave_privada=key_p,
-            entorno=entorno,
-            url_wsaa=url_wsaa or URL_WSAA_HOMOLOGACION,
-            url_wsfev1=url_wsfev1 or URL_WSFEV1_HOMOLOGACION,
+            entorno=entorno_limpio,
+            url_wsaa=url_wsaa or url_wsaa_defecto,
+            url_wsfev1=url_wsfev1 or url_wsfev1_defecto,
+            permitir_produccion=(entorno_limpio == ENTORNO_ARCA_PRODUCCION),
         )
 
     try:
@@ -619,10 +634,11 @@ def crear_emision_comprobantes_desde_configuracion(
     if configuracion.arca_cuit and cert_existe and key_existe:
         assert configuracion.arca_ruta_certificado is not None
         assert configuracion.arca_ruta_clave_privada is not None
+        cuit_limpio = "".join(c for c in configuracion.arca_cuit if c.isdigit())
         ruta_cache_ta = (
             obtener_directorio_datos_aplicacion()
             / "certificados"
-            / "ta_wsfe_cache.xml"
+            / f"ta_wsfe_{configuracion.arca_entorno}_{cuit_limpio}_cache.xml"
         )
         servicios_web = ClienteServiciosWebARCA(
             cuit=configuracion.arca_cuit,
@@ -632,6 +648,7 @@ def crear_emision_comprobantes_desde_configuracion(
             url_wsaa=configuracion.arca_url_wsaa,
             url_wsfev1=configuracion.arca_url_wsfev1,
             ruta_cache_ta=ruta_cache_ta,
+            permitir_produccion=configuracion.arca_habilitar_produccion,
         )
         logger.info(
             "Cliente de servicios web de ARCA configurado en entorno '%s' (punto_venta=%d).",

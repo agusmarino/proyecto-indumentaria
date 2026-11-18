@@ -44,9 +44,7 @@ from integracion_arca import (
     ClienteServiciosWebARCA,
     ComprobanteAsociadoARCA,
     EmisionComprobantes,
-    ErrorAutenticacionARCA,
     ErrorComprobanteRechazadoARCA,
-    ErrorComunicacionARCA,
     ErrorConfiguracionARCA,
     ErrorDatosComprobanteARCA,
     ErrorIdentificacionCompradorRequeridaARCA,
@@ -418,23 +416,23 @@ def test_firma_tra_cms_y_cliente_soap_wsaa_y_wsfev1(tmp_path: Path) -> None:
                 "</loginCmsResponse>"
                 "</soapenv:Body>"
                 "</soapenv:Envelope>"
-            ).encode("utf-8")
+            ).encode()
 
         if "FECompUltimoAutorizado" in soap_action:
             return (
-                '<?xml version="1.0" encoding="UTF-8"?>'
-                '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">'
-                "<soap:Body>"
-                '<FECompUltimoAutorizadoResponse xmlns="http://ar.gov.afip.dif.FEV1/">'
-                "<FECompUltimoAutorizadoResult>"
-                "<PtoVta>2</PtoVta>"
-                "<CbteTipo>6</CbteTipo>"
-                "<CbteNro>14</CbteNro>"
-                "</FECompUltimoAutorizadoResult>"
-                "</FECompUltimoAutorizadoResponse>"
-                "</soap:Body>"
-                "</soap:Envelope>"
-            ).encode("utf-8")
+                b'<?xml version="1.0" encoding="UTF-8"?>'
+                b'<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">'
+                b"<soap:Body>"
+                b'<FECompUltimoAutorizadoResponse xmlns="http://ar.gov.afip.dif.FEV1/">'
+                b"<FECompUltimoAutorizadoResult>"
+                b"<PtoVta>2</PtoVta>"
+                b"<CbteTipo>6</CbteTipo>"
+                b"<CbteNro>14</CbteNro>"
+                b"</FECompUltimoAutorizadoResult>"
+                b"</FECompUltimoAutorizadoResponse>"
+                b"</soap:Body>"
+                b"</soap:Envelope>"
+            )
 
         if "FECAESolicitar" in soap_action:
             vto_str = (ahora.date() + timedelta(days=10)).strftime("%Y%m%d")
@@ -459,7 +457,7 @@ def test_firma_tra_cms_y_cliente_soap_wsaa_y_wsfev1(tmp_path: Path) -> None:
                 "</FECAESolicitarResponse>"
                 "</soap:Body>"
                 "</soap:Envelope>"
-            ).encode("utf-8")
+            ).encode()
 
         raise AssertionError(f"Accion SOAP no esperada: {soap_action}")
 
@@ -897,3 +895,55 @@ def test_emision_nota_credito_b_en_ventas_solo_permite_reintentar(
     assert nc_emitida.importe_total == Decimal("42350.00")
     assert nc_emitida.importe_neto == Decimal("35000.00")
     assert nc_emitida.importe_iva == Decimal("7350.00")
+
+
+def test_arca_produccion_requiere_habilitacion_explicita_y_aisla_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Verifica que produccion exija habilitacion explicita, valide URLs y aisle el cache TA."""
+    from configuracion import (
+        ENTORNO_ARCA_PRODUCCION,
+        URL_WSAA_PRODUCCION,
+        URL_WSFEV1_PRODUCCION,
+    )
+    from integracion_arca import crear_emision_comprobantes_desde_configuracion
+
+    ruta_cert, ruta_key = _generar_certificado_y_clave_prueba(tmp_path)
+    env_prod = tmp_path / ".env.prod"
+    env_prod.write_text("", encoding="utf-8")
+
+    monkeypatch.setenv("INDUMENTARIA_DATOS_DIR", str(tmp_path / "datos"))
+    monkeypatch.setenv("MODO_BD", "local")
+    monkeypatch.setenv("URL_BD_LOCAL", "postgresql+psycopg://localhost/local_db")
+    monkeypatch.setenv("ARCA_CUIT", "20304050609")
+    monkeypatch.setenv("ARCA_PUNTO_VENTA", "5")
+    monkeypatch.setenv("ARCA_RUTA_CERTIFICADO", str(ruta_cert))
+    monkeypatch.setenv("ARCA_RUTA_CLAVE_PRIVADA", str(ruta_key))
+    monkeypatch.setenv("ARCA_ENTORNO", ENTORNO_ARCA_PRODUCCION)
+    monkeypatch.setenv("ARCA_HABILITAR_PRODUCCION", "true")
+
+    cfg = cargar_configuracion(ruta_env=env_prod)
+    assert cfg.arca_entorno == ENTORNO_ARCA_PRODUCCION
+    assert cfg.arca_habilitar_produccion is True
+    assert cfg.arca_url_wsaa == URL_WSAA_PRODUCCION
+    assert cfg.arca_url_wsfev1 == URL_WSFEV1_PRODUCCION
+
+    # No permite mezclar entorno produccion con URLs de homologacion
+    with pytest.raises(ErrorConfiguracionARCA, match="homologacion"):
+        ClienteServiciosWebARCA(
+            cuit="20304050609",
+            ruta_certificado=ruta_cert,
+            ruta_clave_privada=ruta_key,
+            entorno=ENTORNO_ARCA_PRODUCCION,
+            url_wsaa="https://wsaahomo.afip.gov.ar/ws/services/LoginCms",
+            permitir_produccion=True,
+        )
+
+    emision = crear_emision_comprobantes_desde_configuracion(cfg)
+    assert isinstance(emision._servicios_web, ClienteServiciosWebARCA)
+    assert emision._servicios_web.entorno == ENTORNO_ARCA_PRODUCCION
+    assert emision._servicios_web._ruta_cache_ta is not None
+    assert (
+        emision._servicios_web._ruta_cache_ta.name
+        == "ta_wsfe_produccion_20304050609_cache.xml"
+    )

@@ -112,11 +112,11 @@ class PantallaAbrirCaja(QWidget):
             return None
 
         self.jornada_actual = jornada
-        esta_abierta = jornada is not None and getattr(jornada, "abierta", False)
+        esta_abierta = jornada is not None and bool(getattr(jornada, "abierta", False))
         self.campo_monto_inicial.setEnabled(not esta_abierta)
         self.boton_abrir_caja.setEnabled(not esta_abierta)
 
-        if not esta_abierta:
+        if jornada is None or not getattr(jornada, "abierta", False):
             self.etiqueta_jornada_actual.setText(
                 "Estado: Caja cerrada (lista para abrir una nueva jornada)."
             )

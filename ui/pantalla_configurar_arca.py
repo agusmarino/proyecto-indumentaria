@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation
 import logging
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QComboBox,
@@ -26,7 +26,6 @@ from PySide6.QtWidgets import (
 
 from configuracion import (
     ENTORNO_ARCA_HOMOLOGACION,
-    Configuracion,
     cargar_configuracion,
     copiar_certificado_a_directorio_datos,
     guardar_valores_env,
@@ -39,6 +38,7 @@ from ui.estilos import (
     estilizar_titulo_pantalla,
     mostrar_mensaje_estado,
 )
+from ui.trabajadores import ejecutar_en_segundo_plano
 
 logger = logging.getLogger("indumentaria.ui.configurar_arca")
 
@@ -60,6 +60,7 @@ class PantallaConfigurarARCA(QWidget):
         self.ultimo_error: str = ""
         self.ultimo_mensaje: str = ""
         self.ultimo_resultado_prueba: tuple[bool, str] | None = None
+        self.ejecucion_asincrona: bool | None = None
 
         self._construir_interfaz()
         self.cargar_datos_actuales()
@@ -209,7 +210,7 @@ class PantallaConfigurarARCA(QWidget):
         fila_prueba_usb = QHBoxLayout()
         self.boton_probar_ticketera = QPushButton("🧪 Probar conexión con ticketera", grupo_impresora)
         estilizar_boton(self.boton_probar_ticketera, "secundario")
-        self.boton_probar_ticketera.clicked.connect(self.ejecutar_prueba_ticketera)
+        self.boton_probar_ticketera.clicked.connect(self._disparar_prueba_ticketera)
         fila_prueba_usb.addWidget(self.boton_probar_ticketera)
         fila_prueba_usb.addStretch(1)
         layout_impresora.addRow("", fila_prueba_usb)
@@ -274,15 +275,14 @@ class PantallaConfigurarARCA(QWidget):
         self.campo_usb_out_ep.setEnabled(es_usb)
         self.boton_probar_ticketera.setEnabled(es_usb)
 
-    def ejecutar_prueba_ticketera(self) -> tuple[bool, str]:
-        """Prueba la conexión USB con la ticketera térmica especificada."""
+    def _preparar_parametros_usb(self) -> tuple[int, int, int, int] | None:
         vendor_raw = self.campo_usb_vendor.text().strip()
         product_raw = self.campo_usb_product.text().strip()
         if not vendor_raw or not product_raw:
             msg = "Debe indicar el ID Vendor y el ID Product para probar la ticketera USB."
             mostrar_mensaje_estado(self.etiqueta_estado_negocio, msg, es_error=True)
             self.etiqueta_estado_negocio.setVisible(True)
-            return False, msg
+            return None
 
         try:
             id_vendor = int(vendor_raw, 0)
@@ -291,7 +291,7 @@ class PantallaConfigurarARCA(QWidget):
             msg = f"ID Vendor '{vendor_raw}' o ID Product '{product_raw}' inválido. Use formato hexadecimal (0x04b8) o decimal."
             mostrar_mensaje_estado(self.etiqueta_estado_negocio, msg, es_error=True)
             self.etiqueta_estado_negocio.setVisible(True)
-            return False, msg
+            return None
 
         in_ep_raw = self.campo_usb_in_ep.text().strip() or "0x82"
         out_ep_raw = self.campo_usb_out_ep.text().strip() or "0x01"
@@ -301,6 +301,52 @@ class PantallaConfigurarARCA(QWidget):
         except ValueError:
             in_ep = 0x82
             out_ep = 0x01
+        return id_vendor, id_product, in_ep, out_ep
+
+    def _aplicar_resultado_prueba_ticketera(
+        self, exito: bool, mensaje: str
+    ) -> tuple[bool, str]:
+        mostrar_mensaje_estado(
+            self.etiqueta_estado_negocio, mensaje, es_error=not exito
+        )
+        self.etiqueta_estado_negocio.setVisible(True)
+        return exito, mensaje
+
+    def _disparar_prueba_ticketera(self) -> None:
+        params = self._preparar_parametros_usb()
+        if params is None:
+            return
+        id_vendor, id_product, in_ep, out_ep = params
+        ejecucion_sincrona = (
+            None
+            if self.ejecucion_asincrona is None
+            else not self.ejecucion_asincrona
+        )
+        ejecutar_en_segundo_plano(
+            lambda: self._contexto.gestion_ventas.probar_impresora_usb(
+                id_vendor=id_vendor,
+                id_product=id_product,
+                in_ep=in_ep,
+                out_ep=out_ep,
+            ),
+            al_exito=lambda res: self._aplicar_resultado_prueba_ticketera(
+                res[0], res[1]
+            ),
+            al_error=lambda exc: self._aplicar_resultado_prueba_ticketera(
+                False, f"Fallo al conectar con la impresora USB: {exc}"
+            ),
+            controles_a_deshabilitar=(self.boton_probar_ticketera,),
+            mensaje_progreso="Probando conexión USB con la ticketera...",
+            etiqueta_estado=self.etiqueta_estado_negocio,
+            ejecucion_sincrona=ejecucion_sincrona,
+        )
+
+    def ejecutar_prueba_ticketera(self) -> tuple[bool, str]:
+        """Prueba la conexión USB con la ticketera térmica especificada."""
+        params = self._preparar_parametros_usb()
+        if params is None:
+            return False, self.etiqueta_estado_negocio.text()
+        id_vendor, id_product, in_ep, out_ep = params
 
         exito, mensaje = self._contexto.gestion_ventas.probar_impresora_usb(
             id_vendor=id_vendor,
@@ -308,9 +354,7 @@ class PantallaConfigurarARCA(QWidget):
             in_ep=in_ep,
             out_ep=out_ep,
         )
-        mostrar_mensaje_estado(self.etiqueta_estado_negocio, mensaje, es_error=not exito)
-        self.etiqueta_estado_negocio.setVisible(True)
-        return exito, mensaje
+        return self._aplicar_resultado_prueba_ticketera(exito, mensaje)
 
     def _crear_pestana_arca(self) -> QWidget:
         """Construye la vista para configurar credenciales, certificados y conexión con ARCA."""
@@ -411,7 +455,7 @@ class PantallaConfigurarARCA(QWidget):
         fila_botones = QHBoxLayout()
         self.boton_probar_conexion = QPushButton("🔍 Probar conexión con ARCA", grupo_acciones)
         estilizar_boton(self.boton_probar_conexion, "primario")
-        self.boton_probar_conexion.clicked.connect(self.ejecutar_prueba_conexion)
+        self.boton_probar_conexion.clicked.connect(self._disparar_prueba_conexion)
 
         self.boton_guardar = QPushButton("💾 Guardar credenciales de ARCA", grupo_acciones)
         estilizar_boton(self.boton_guardar, "exito")
@@ -573,23 +617,9 @@ class PantallaConfigurarARCA(QWidget):
         if ruta:
             self.campo_key.setText(ruta)
 
-    def ejecutar_prueba_conexion(self) -> tuple[bool, str]:
-        """Prueba la conexión a ARCA con los valores ingresados en el formulario."""
-        cuit_raw = self.campo_cuit.text().strip()
-        punto_venta = self.spin_punto_venta.value()
-        entorno = self.combo_entorno.currentData() or ENTORNO_ARCA_HOMOLOGACION
-        ruta_cert = self.campo_cert.text().strip() or None
-        ruta_key = self.campo_key.text().strip() or None
-
-        self.panel_diagnostico.setText("Probando conexión con servidores de ARCA (WSAA y WSFE)...")
-
-        exito, mensaje = self._contexto.gestion_ventas.probar_conexion_arca(
-            cuit=cuit_raw,
-            ruta_certificado=ruta_cert,
-            ruta_clave_privada=ruta_key,
-            entorno=entorno,
-            punto_venta=punto_venta,
-        )
+    def _aplicar_resultado_prueba_arca(
+        self, exito: bool, mensaje: str
+    ) -> tuple[bool, str]:
         self.ultimo_resultado_prueba = (exito, mensaje)
         self.panel_diagnostico.setText(mensaje)
 
@@ -607,6 +637,63 @@ class PantallaConfigurarARCA(QWidget):
             )
         self.etiqueta_estado.setVisible(True)
         return exito, mensaje
+
+    def _disparar_prueba_conexion(self) -> None:
+        cuit_raw = self.campo_cuit.text().strip()
+        punto_venta = self.spin_punto_venta.value()
+        entorno = self.combo_entorno.currentData() or ENTORNO_ARCA_HOMOLOGACION
+        ruta_cert = self.campo_cert.text().strip() or None
+        ruta_key = self.campo_key.text().strip() or None
+
+        self.panel_diagnostico.setText(
+            "Probando conexión con servidores de ARCA (WSAA y WSFE)..."
+        )
+        ejecucion_sincrona = (
+            None
+            if self.ejecucion_asincrona is None
+            else not self.ejecucion_asincrona
+        )
+        ejecutar_en_segundo_plano(
+            lambda: self._contexto.gestion_ventas.probar_conexion_arca(
+                cuit=cuit_raw,
+                ruta_certificado=ruta_cert,
+                ruta_clave_privada=ruta_key,
+                entorno=entorno,
+                punto_venta=punto_venta,
+            ),
+            al_exito=lambda res: self._aplicar_resultado_prueba_arca(
+                res[0], res[1]
+            ),
+            al_error=lambda exc: self._aplicar_resultado_prueba_arca(
+                False, f"Error inesperado al probar conexión con ARCA: {exc}"
+            ),
+            controles_a_deshabilitar=(
+                self.boton_probar_conexion,
+                self.boton_guardar,
+            ),
+            mensaje_progreso="Conectando con servidores de ARCA...",
+            etiqueta_estado=self.etiqueta_estado,
+            ejecucion_sincrona=ejecucion_sincrona,
+        )
+
+    def ejecutar_prueba_conexion(self) -> tuple[bool, str]:
+        """Prueba la conexión a ARCA con los valores ingresados en el formulario."""
+        cuit_raw = self.campo_cuit.text().strip()
+        punto_venta = self.spin_punto_venta.value()
+        entorno = self.combo_entorno.currentData() or ENTORNO_ARCA_HOMOLOGACION
+        ruta_cert = self.campo_cert.text().strip() or None
+        ruta_key = self.campo_key.text().strip() or None
+
+        self.panel_diagnostico.setText("Probando conexión con servidores de ARCA (WSAA y WSFE)...")
+
+        exito, mensaje = self._contexto.gestion_ventas.probar_conexion_arca(
+            cuit=cuit_raw,
+            ruta_certificado=ruta_cert,
+            ruta_clave_privada=ruta_key,
+            entorno=entorno,
+            punto_venta=punto_venta,
+        )
+        return self._aplicar_resultado_prueba_arca(exito, mensaje)
 
     def ejecutar_guardado_datos_negocio(self) -> bool:
         """Guarda exclusivamente los datos comerciales para la impresión de tickets."""
