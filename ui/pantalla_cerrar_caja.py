@@ -159,6 +159,24 @@ class PantallaCerrarCaja(QWidget):
         """Actualiza el usuario activo en la pantalla."""
         self._usuario = usuario
 
+    def configurar_estado_caja(self, caja_abierta: bool) -> None:
+        """Habilita o deshabilita los controles de arqueo segun si la caja esta abierta o cerrada."""
+        self.boton_calcular_esperado.setEnabled(caja_abierta)
+        self.boton_autocompletar_esperado.setEnabled(caja_abierta)
+        self.boton_previsualizar.setEnabled(caja_abierta)
+        self.boton_confirmar_cierre.setEnabled(caja_abierta)
+        for campo in self.campos_contado.values():
+            campo.setEnabled(caja_abierta)
+
+        if not caja_abierta:
+            self.esperados_actuales = {}
+            for etiqueta in self.etiquetas_esperado.values():
+                etiqueta.setText("Esperado: -")
+            self._mostrar_aviso(
+                "No hay una caja abierta actualmente. Para poder operar y realizar arqueos, "
+                "debe abrir una jornada desde el menú 'Abrir caja'."
+            )
+
     def cargar_esperado_arqueo(self) -> dict[MedioPago, Decimal] | None:
         """Calcula y muestra el monto esperado por cada medio de pago (CU 6.4 paso 2)."""
         try:
@@ -168,6 +186,10 @@ class PantallaCerrarCaja(QWidget):
         except (ErrorCaja, ErrorUsuarios) as exc:
             logger.warning("No se pudo calcular esperado de arqueo en UI: %s", exc)
             self._mostrar_error(str(exc))
+            return None
+        except Exception as exc:
+            logger.exception("Error inesperado al calcular esperado de arqueo en UI: %s", exc)
+            self._mostrar_error(f"Error al calcular esperado de arqueo: {exc}")
             return None
 
         self.esperados_actuales = esperados
@@ -263,6 +285,10 @@ class PantallaCerrarCaja(QWidget):
             logger.warning("Rechazo de cierre de caja en UI: %s", exc)
             self._mostrar_error(str(exc))
             return None
+        except Exception as exc:
+            logger.exception("Error inesperado al cerrar caja en UI: %s", exc)
+            self._mostrar_error(f"Error al cerrar caja: {exc}")
+            return None
 
         self.ultima_jornada_cerrada = jornada_cerrada
         self._poblar_tabla_arqueo(jornada_cerrada.arqueos)
@@ -277,6 +303,7 @@ class PantallaCerrarCaja(QWidget):
             )
 
         self.caja_cerrada.emit(jornada_cerrada)
+        self.configurar_estado_caja(False)
         return jornada_cerrada
 
     def _poblar_tabla_arqueo(self, arqueos: tuple) -> None:

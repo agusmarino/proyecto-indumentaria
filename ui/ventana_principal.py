@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from configuracion import cargar_configuracion
+from configuracion import ModoBaseDatos, cargar_configuracion
 from logica.caja import DatosJornadaCaja
 from logica.usuarios import DatosUsuario, Permiso
 from ui.autenticacion import DialogoInicioSesion
@@ -174,6 +174,9 @@ class VentanaPrincipal(QMainWindow):
         self.etiqueta_estado_caja = QLabel("⚪ Caja Cerrada", barra_superior)
         self.etiqueta_estado_caja.setObjectName("etiqueta_estado_caja")
         self.etiqueta_estado_caja.setProperty("estado", "cerrada")
+        self.etiqueta_estado_caja.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.etiqueta_estado_caja.setToolTip("Haga clic para abrir o cerrar caja")
+        self.etiqueta_estado_caja.mousePressEvent = self._al_hacer_clic_badge_caja
         fila_superior.addWidget(self.etiqueta_estado_caja)
 
         self.etiqueta_estado_arca = QLabel("🏛️ ARCA: Homologación", barra_superior)
@@ -341,8 +344,22 @@ class VentanaPrincipal(QMainWindow):
         )
         etiqueta_atajos.setObjectName("etiqueta_atajos_footer")
 
+        cfg = getattr(self._contexto, "configuracion", None)
+        if cfg is None:
+            try:
+                cfg = cargar_configuracion(self._contexto.ruta_env)
+            except Exception:
+                cfg = None
+        if (
+            cfg is not None
+            and getattr(cfg, "modo_bd", None) == ModoBaseDatos.NUBE
+        ):
+            texto_modo_bd = "● Modo Nube (Supabase) Activo · Base de Datos Lista"
+        else:
+            texto_modo_bd = "● Modo Local Activo · Base de Datos Lista"
+
         self.etiqueta_estado_sistema = QLabel(
-            "● Modo Local Activo · Base de Datos Lista", barra_inferior
+            texto_modo_bd, barra_inferior
         )
         self.etiqueta_estado_sistema.setObjectName("etiqueta_estado_sistema")
 
@@ -386,6 +403,10 @@ class VentanaPrincipal(QMainWindow):
         else:
             if not self.ir_a_caso_de_uso(Permiso.ABRIR_CAJA):
                 self.ir_a_caso_de_uso(Permiso.CERRAR_CAJA)
+
+    def _al_hacer_clic_badge_caja(self, _event: object) -> None:
+        """Atajo al hacer clic sobre el badge de caja en la barra superior."""
+        self._atajo_caja_rapido()
 
     def _conectar_eventos_entre_pantallas(self) -> None:
         """Conecta desvio de stock 0 en venta con Ajustar stock y registro de jornadas con Informes."""
@@ -601,7 +622,10 @@ class VentanaPrincipal(QMainWindow):
                     actor_id=self._usuario.id
                 )
                 if jornada is not None and getattr(jornada, "abierta", False):
+                    self.pantalla_cerrar_caja.configurar_estado_caja(True)
                     self.pantalla_cerrar_caja.cargar_esperado_arqueo()
+                else:
+                    self.pantalla_cerrar_caja.configurar_estado_caja(False)
             elif permiso == Permiso.REALIZAR_VENTA:
                 self.pantalla_venta.cargar_promociones_vigentes()
                 self.pantalla_venta.actualizar_autocompletado_productos()

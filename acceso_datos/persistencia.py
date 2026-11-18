@@ -10,11 +10,11 @@ import logging
 from typing import Any, TypeVar
 from uuid import UUID
 
-from sqlalchemy import event, inspect, select
+from sqlalchemy import event, inspect, select, text
 from sqlalchemy.exc import InterfaceError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from acceso_datos.modelos import Base, ColaSincronizacion, ahora_buenos_aires
+from acceso_datos.modelos import Base, ColaSincronizacion, Usuario, ahora_buenos_aires
 from acceso_datos.protocolo import BaseDeDatosLocal, BaseDeDatosNube
 from configuracion import ModoBaseDatos
 
@@ -174,6 +174,65 @@ class _RastreadorSesion:
         ]
         resultado.extend(self._deletes.values())
         return _ordenar_instantaneas(resultado)
+
+
+def sincronizar_usuarios_base_nube(
+    bd_local: BaseDeDatosLocal,
+    bd_nube: BaseDeDatosNube,
+) -> int:
+    """Asegura que los usuarios existentes en la base nube existan en la base local con identicos IDs.
+
+    Esto previene fallos de integridad referencial (ForeignKeyViolation) al replicar
+    jornadas de caja, arqueos o ventas confirmadas por usuarios autenticados en la nube.
+    """
+    if not bd_nube.verificar_conexion() or not bd_local.verificar_conexion():
+        return 0
+
+    with bd_nube.crear_sesion() as s_nube:
+        usuarios_nube = list(s_nube.scalars(select(Usuario)).all())
+
+    if not usuarios_nube:
+        return 0
+
+    sincronizados = 0
+    with bd_local.crear_sesion() as s_local:
+        for u in usuarios_nube:
+            existente = s_local.scalar(
+                select(Usuario).where(Usuario.identificador == u.identificador)
+            )
+            if existente is not None:
+                if existente.id != u.id:
+                    s_local.execute(
+                        text(
+                            "UPDATE usuarios SET id = :nuevo_id, nombre = :nombre, "
+                            "clave_hash = :clave, rol = :rol, activo = :activo "
+                            "WHERE identificador = :ident"
+                        ),
+                        {
+                            "nuevo_id": u.id,
+                            "nombre": u.nombre,
+                            "clave": u.clave_hash,
+                            "rol": u.rol,
+                            "activo": u.activo,
+                            "ident": u.identificador,
+                        },
+                    )
+                    sincronizados += 1
+            else:
+                s_local.add(
+                    Usuario(
+                        id=u.id,
+                        identificador=u.identificador,
+                        nombre=u.nombre,
+                        clave_hash=u.clave_hash,
+                        rol=u.rol,
+                        activo=u.activo,
+                        creado_en=u.creado_en,
+                    )
+                )
+                sincronizados += 1
+        s_local.commit()
+    return sincronizados
 
 
 class ServicioPersistencia:
@@ -397,12 +456,18 @@ class ServicioPersistencia:
                     sesion_local.flush()
             sesion_local.flush()
             sesion_local.commit()
-        except Exception:
+        except Exception as exc:
             sesion_local.rollback()
-            logger.exception(
-                "Error al replicar la escritura de BaseDeDatosNube hacia BaseDeDatosLocal."
+            logger.warning(
+                "Fallo la replicacion inmediata hacia BaseDeDatosLocal (%s). "
+                "La operacion principal en BaseDeDatosNube ya fue confirmada.",
+                exc,
             )
-            raise
+            if self._bd_nube is not None and "violates foreign key constraint" in str(exc).lower():
+                try:
+                    sincronizar_usuarios_base_nube(self._bd_local, self._bd_nube)
+                except Exception:
+                    pass
         finally:
             sesion_local.close()
 

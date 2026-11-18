@@ -19,6 +19,7 @@ from acceso_datos import (
     crear_proveedores_desde_configuracion,
     ejecutar_migraciones,
     inicializar_base_datos,
+    sincronizar_usuarios_base_nube,
 )
 from configuracion import (
     Configuracion,
@@ -250,6 +251,21 @@ def ejecutar_interfaz_grafica(
         entorno = construir_contexto_aplicacion(
             configuracion, ruta_env=ruta_env
         )
+        if entorno.bd_nube is not None:
+            try:
+                sincronizados = sincronizar_usuarios_base_nube(
+                    entorno.bd_local, entorno.bd_nube
+                )
+                if sincronizados > 0:
+                    logger.info(
+                        "Se sincronizaron %d usuarios desde la nube hacia la base local.",
+                        sincronizados,
+                    )
+            except Exception as exc:
+                logger.warning(
+                    "No se pudieron sincronizar usuarios desde la nube al iniciar: %s",
+                    exc,
+                )
     except Exception as exc:
         logger.exception("Error al inicializar la base de datos o los servicios.")
         QMessageBox.critical(
