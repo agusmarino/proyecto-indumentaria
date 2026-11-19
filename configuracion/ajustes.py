@@ -15,8 +15,11 @@ ZONA_HORARIA = ZoneInfo("America/Argentina/Buenos_Aires")
 NOMBRE_CARPETA_DATOS = "SistemaIndumentaria"
 
 ENTORNO_ARCA_HOMOLOGACION = "homologacion"
+ENTORNO_ARCA_PRODUCCION = "produccion"
 URL_WSAA_HOMOLOGACION = "https://wsaahomo.afip.gov.ar/ws/services/LoginCms"
 URL_WSFEV1_HOMOLOGACION = "https://wswhomo.afip.gov.ar/wsfev1/service.asmx"
+URL_WSAA_PRODUCCION = "https://wsaa.afip.gov.ar/ws/services/LoginCms"
+URL_WSFEV1_PRODUCCION = "https://servicios1.afip.gov.ar/wsfev1/service.asmx"
 
 
 class ModoBaseDatos(StrEnum):
@@ -39,6 +42,7 @@ class Configuracion:
     arca_ruta_certificado: Path | None = None
     arca_ruta_clave_privada: Path | None = None
     arca_entorno: str = ENTORNO_ARCA_HOMOLOGACION
+    arca_habilitar_produccion: bool = False
     arca_url_wsaa: str = URL_WSAA_HOMOLOGACION
     arca_url_wsfev1: str = URL_WSFEV1_HOMOLOGACION
     arca_monto_tope_sin_identificar: Decimal | None = None
@@ -156,9 +160,10 @@ def guardar_valores_env(
     if ruta_env is not None:
         destino = Path(ruta_env)
     else:
-        destino = resolver_ruta_env_por_defecto()
-        if destino is None:
-            destino = obtener_directorio_datos_aplicacion() / ".env"
+        destino = (
+            resolver_ruta_env_por_defecto()
+            or obtener_directorio_datos_aplicacion() / ".env"
+        )
 
     destino.parent.mkdir(parents=True, exist_ok=True)
 
@@ -243,23 +248,41 @@ def cargar_configuracion(
     arca_key_raw = os.getenv("ARCA_RUTA_CLAVE_PRIVADA", "").strip()
     arca_ruta_clave_privada = _resolver_ruta_archivo_config(arca_key_raw)
 
+    arca_habilitar_produccion = os.getenv(
+        "ARCA_HABILITAR_PRODUCCION", ""
+    ).strip().lower() in {"1", "true", "si", "yes"}
     arca_entorno = (
         os.getenv("ARCA_ENTORNO", ENTORNO_ARCA_HOMOLOGACION).strip().lower()
         or ENTORNO_ARCA_HOMOLOGACION
     )
-    if arca_entorno != ENTORNO_ARCA_HOMOLOGACION:
+    if arca_entorno not in {ENTORNO_ARCA_HOMOLOGACION, ENTORNO_ARCA_PRODUCCION}:
         raise ValueError(
             f"Entorno de ARCA no permitido: '{arca_entorno}'. "
-            f"Solo se admite '{ENTORNO_ARCA_HOMOLOGACION}'."
+            f"Solo se admite '{ENTORNO_ARCA_HOMOLOGACION}' o '{ENTORNO_ARCA_PRODUCCION}'."
+        )
+    if arca_entorno == ENTORNO_ARCA_PRODUCCION and not arca_habilitar_produccion:
+        raise ValueError(
+            f"Entorno de ARCA no permitido: '{arca_entorno}'. "
+            f"Solo se admite '{ENTORNO_ARCA_HOMOLOGACION}' salvo habilitacion explicita (ARCA_HABILITAR_PRODUCCION=true)."
         )
 
+    url_wsaa_defecto = (
+        URL_WSAA_PRODUCCION
+        if arca_entorno == ENTORNO_ARCA_PRODUCCION
+        else URL_WSAA_HOMOLOGACION
+    )
+    url_wsfev1_defecto = (
+        URL_WSFEV1_PRODUCCION
+        if arca_entorno == ENTORNO_ARCA_PRODUCCION
+        else URL_WSFEV1_HOMOLOGACION
+    )
     arca_url_wsaa = (
-        os.getenv("ARCA_URL_WSAA", URL_WSAA_HOMOLOGACION).strip()
-        or URL_WSAA_HOMOLOGACION
+        os.getenv("ARCA_URL_WSAA", url_wsaa_defecto).strip()
+        or url_wsaa_defecto
     )
     arca_url_wsfev1 = (
-        os.getenv("ARCA_URL_WSFEV1", URL_WSFEV1_HOMOLOGACION).strip()
-        or URL_WSFEV1_HOMOLOGACION
+        os.getenv("ARCA_URL_WSFEV1", url_wsfev1_defecto).strip()
+        or url_wsfev1_defecto
     )
 
     arca_tope_raw = os.getenv("ARCA_MONTO_TOPE_SIN_IDENTIFICAR", "").strip()
@@ -349,6 +372,7 @@ def cargar_configuracion(
         arca_ruta_certificado=arca_ruta_certificado,
         arca_ruta_clave_privada=arca_ruta_clave_privada,
         arca_entorno=arca_entorno,
+        arca_habilitar_produccion=arca_habilitar_produccion,
         arca_url_wsaa=arca_url_wsaa,
         arca_url_wsfev1=arca_url_wsfev1,
         arca_monto_tope_sin_identificar=arca_monto_tope_sin_identificar,

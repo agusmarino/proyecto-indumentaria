@@ -14,8 +14,6 @@ import pytest
 from sqlalchemy import create_engine, text
 
 from acceso_datos import (
-    Comprobante,
-    JornadaCaja,
     ProveedorBaseDatosLocal,
     ServicioPersistencia,
     Venta,
@@ -39,7 +37,6 @@ from logica.stock import ServicioStock
 from logica.usuarios import (
     ErrorAutenticacion,
     ErrorPermisoDenegado,
-    ErrorUsuarioNoEncontrado,
     RolUsuario,
     ServicioUsuarios,
 )

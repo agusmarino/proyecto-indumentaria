@@ -2,9 +2,12 @@
 
 from configuracion.ajustes import (
     ENTORNO_ARCA_HOMOLOGACION,
+    ENTORNO_ARCA_PRODUCCION,
     NOMBRE_CARPETA_DATOS,
     URL_WSAA_HOMOLOGACION,
+    URL_WSAA_PRODUCCION,
     URL_WSFEV1_HOMOLOGACION,
+    URL_WSFEV1_PRODUCCION,
     ZONA_HORARIA,
     Configuracion,
     ModoBaseDatos,
@@ -18,9 +21,12 @@ from configuracion.registro import configurar_registro
 
 __all__ = [
     "ENTORNO_ARCA_HOMOLOGACION",
+    "ENTORNO_ARCA_PRODUCCION",
     "NOMBRE_CARPETA_DATOS",
     "URL_WSAA_HOMOLOGACION",
+    "URL_WSAA_PRODUCCION",
     "URL_WSFEV1_HOMOLOGACION",
+    "URL_WSFEV1_PRODUCCION",
     "ZONA_HORARIA",
     "Configuracion",
     "ModoBaseDatos",

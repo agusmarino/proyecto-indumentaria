@@ -30,7 +30,10 @@ from acceso_datos.motor import (
     ProveedorBaseDatosNube,
     crear_proveedores_desde_configuracion,
 )
-from acceso_datos.persistencia import ServicioPersistencia
+from acceso_datos.persistencia import (
+    ServicioPersistencia,
+    sincronizar_usuarios_base_nube,
+)
 from acceso_datos.protocolo import (
     BaseDeDatosLocal,
     BaseDeDatosNube,
@@ -66,4 +69,5 @@ __all__ = [
     "inicializar_base_datos",
     "obtener_ruta_migraciones",
     "revertir_migraciones",
+    "sincronizar_usuarios_base_nube",
 ]

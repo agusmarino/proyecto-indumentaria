@@ -1,14 +1,19 @@
 """Contexto de servicios y utilidades de presentacion para la Interfaz de usuario (PySide6)."""
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+import os
 from pathlib import Path
 from uuid import UUID
 
+from PySide6.QtCore import QStringListModel, Qt, QTimer
+from PySide6.QtWidgets import QCompleter, QLineEdit, QMessageBox, QWidget
+
 from configuracion import Configuracion, ZONA_HORARIA
 from logica.caja import GestionCaja, MedioPago
-from logica.catalogo import GestionCatalogo
+from logica.catalogo import DatosProductoCatalogo, GestionCatalogo
 from logica.informes import ConsultaInformes, MedioPagoInforme, TipoMovimientoInforme
 from logica.stock import GestionStock
 from logica.usuarios import GestionUsuarios
@@ -137,3 +142,193 @@ def normalizar_codigo_lector(texto: str) -> str:
         c for c in texto if ord(c) >= 32 and ord(c) != 127
     )
     return sin_control.strip()
+
+
+def crear_dialogo_confirmacion(
+    parent: QWidget | None,
+    titulo: str,
+    mensaje: str,
+) -> QMessageBox:
+    """Construye un cuadro de dialogo modal de confirmacion para acciones destructivas."""
+    dialogo = QMessageBox(parent)
+    dialogo.setIcon(QMessageBox.Icon.Warning)
+    dialogo.setWindowTitle(titulo)
+    dialogo.setText(mensaje)
+    boton_confirmar = dialogo.addButton(
+        "Confirmar", QMessageBox.ButtonRole.AcceptRole
+    )
+    boton_cancelar = dialogo.addButton(
+        "Cancelar", QMessageBox.ButtonRole.RejectRole
+    )
+    dialogo.setDefaultButton(boton_cancelar)
+    dialogo.setProperty("boton_confirmar", boton_confirmar)
+    dialogo.setProperty("boton_cancelar", boton_cancelar)
+    return dialogo
+
+
+def solicitar_confirmacion_accion(
+    parent: QWidget,
+    titulo: str,
+    mensaje: str,
+    *,
+    confirmador: Callable[[str, str], bool] | None = None,
+    exigir_dialogo_modal: bool = False,
+) -> bool:
+    """Solicita confirmacion antes de ejecutar una accion destructiva sin bloquear pruebas headless."""
+    if confirmador is not None:
+        return bool(confirmador(titulo, mensaje))
+
+    es_offscreen = (
+        os.environ.get("QT_QPA_PLATFORM", "").strip().lower() == "offscreen"
+    )
+    if exigir_dialogo_modal or (parent.isVisible() and not es_offscreen):
+        dialogo = crear_dialogo_confirmacion(parent, titulo, mensaje)
+        dialogo.exec()
+        boton_confirmar = dialogo.property("boton_confirmar")
+        return bool(dialogo.clickedButton() == boton_confirmar)
+
+    return True
+
+
+def formatear_sugerencia_producto(producto: DatosProductoCatalogo) -> str:
+    """Formatea un producto del catalogo para mostrarlo en el autocompletado de Venta y Cambio."""
+    return (
+        f"{producto.codigo} | {producto.nombre} (Talle {producto.talle}) - "
+        f"{formatear_moneda(producto.precio_venta)} [Stock: {producto.stock}]"
+    )
+
+
+def extraer_codigo_de_sugerencia(texto: str) -> str:
+    """Extrae el codigo limpio si el texto proviene de una sugerencia de QCompleter."""
+    limpio = normalizar_codigo_lector(texto)
+    if " | " in limpio:
+        return limpio.split(" | ", 1)[0].strip()
+    return limpio
+
+
+def construir_sugerencias_catalogo(
+    catalogo: GestionCatalogo,
+    actor_id: UUID,
+    *,
+    incluir_desactivados: bool = False,
+) -> list[str]:
+    """Obtiene la lista de sugerencias de productos activos para QCompleter."""
+    try:
+        productos = catalogo.consultar_productos(
+            criterio="",
+            actor_id=actor_id,
+            incluir_desactivados=incluir_desactivados,
+        )
+    except Exception:
+        return []
+    return [formatear_sugerencia_producto(prod) for prod in productos]
+
+
+def configurar_autocompletado_catalogo(
+    campo: QLineEdit,
+    sugerencias: Sequence[str],
+    al_seleccionar: Callable[[str], None] | None = None,
+) -> QCompleter:
+    """Configura o actualiza un QCompleter de busqueda por codigo, nombre o talle sobre un QLineEdit."""
+    completer = campo.completer()
+    if completer is None:
+        completer = QCompleter(campo)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
+
+        def _al_activar_texto(texto_elegido: str) -> None:
+            codigo = extraer_codigo_de_sugerencia(texto_elegido)
+            campo.setText(codigo)
+            QTimer.singleShot(0, lambda c=codigo: campo.setText(c))
+            if al_seleccionar is not None:
+                al_seleccionar(codigo)
+
+        completer.activated[str].connect(_al_activar_texto)
+        campo.setCompleter(completer)
+
+    modelo = completer.model()
+    if isinstance(modelo, QStringListModel):
+        modelo.setStringList(list(sugerencias))
+    else:
+        completer.setModel(QStringListModel(list(sugerencias), completer))
+    return completer
+
+
+def resolver_codigo_desde_entrada_catalogo(
+    texto: str,
+    catalogo: GestionCatalogo,
+    actor_id: UUID,
+    *,
+    incluir_desactivados: bool = False,
+) -> str:
+    """Resuelve un codigo de producto a partir de codigo directo, sugerencia o busqueda por nombre/talle."""
+    limpio = extraer_codigo_de_sugerencia(texto)
+    if not limpio:
+        return ""
+
+    try:
+        coincidencias = catalogo.consultar_productos(
+            criterio=limpio,
+            actor_id=actor_id,
+            incluir_desactivados=incluir_desactivados,
+        )
+    except Exception:
+        coincidencias = []
+
+    limpio_lower = limpio.lower()
+    for prod in coincidencias:
+        if prod.codigo.lower() == limpio_lower:
+            return prod.codigo
+
+    if len(coincidencias) == 1:
+        return coincidencias[0].codigo
+
+    try:
+        todos = (
+            coincidencias
+            if len(coincidencias) > 1
+            else catalogo.consultar_productos(
+                criterio="",
+                actor_id=actor_id,
+                incluir_desactivados=incluir_desactivados,
+            )
+        )
+    except Exception:
+        return limpio
+
+    for prod in todos:
+        if prod.codigo.lower() == limpio_lower:
+            return prod.codigo
+        if f"{prod.nombre} {prod.talle}".strip().lower() == limpio_lower:
+            return prod.codigo
+
+    coincidencias_nombre_exacto = [
+        prod for prod in todos if prod.nombre.strip().lower() == limpio_lower
+    ]
+    if len(coincidencias_nombre_exacto) == 1:
+        return coincidencias_nombre_exacto[0].codigo
+
+    tokens = [
+        tok.lower()
+        for tok in limpio.replace("(", " ")
+        .replace(")", " ")
+        .replace("-", " ")
+        .replace(",", " ")
+        .split()
+        if tok and tok.lower() != "talle"
+    ]
+    if tokens:
+        filtrados = [
+            prod
+            for prod in todos
+            if all(
+                tok
+                in f"{prod.codigo} {prod.nombre} {prod.talle} {prod.categoria}".lower()
+                for tok in tokens
+            )
+        ]
+        if len(filtrados) == 1:
+            return filtrados[0].codigo
+
+    return limpio

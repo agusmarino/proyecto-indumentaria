@@ -1,5 +1,6 @@
 """Pantalla del caso de uso 6.7: Gestionar productos (alta, modificacion y desactivacion)."""
 
+from collections.abc import Callable
 import logging
 
 from PySide6.QtCore import Signal
@@ -21,7 +22,13 @@ from PySide6.QtWidgets import (
 
 from logica.catalogo import DatosProductoCatalogo, ErrorCatalogo
 from logica.usuarios import DatosUsuario, ErrorUsuarios
-from ui.contexto import ContextoServiciosUI, formatear_moneda, parsear_decimal
+from ui.contexto import (
+    ContextoServiciosUI,
+    formatear_moneda,
+    normalizar_codigo_lector,
+    parsear_decimal,
+    solicitar_confirmacion_accion,
+)
 from ui.estilos import (
     estilizar_boton,
     estilizar_tabla,
@@ -48,6 +55,8 @@ class PantallaGestionarProductos(QWidget):
         self._usuario = usuario
         self.productos_listados: list[DatosProductoCatalogo] = []
         self.ultimo_producto_operado: DatosProductoCatalogo | None = None
+        self.confirmador_accion: Callable[[str, str], bool] | None = None
+        self.requerir_confirmacion_modal: bool = False
         self.ultimo_error: str = ""
         self.ultimo_mensaje: str = ""
 
@@ -185,9 +194,11 @@ class PantallaGestionarProductos(QWidget):
 
     def cargar_catalogo(self) -> list[DatosProductoCatalogo]:
         """Carga los productos del catalogo en la tabla."""
+        criterio = normalizar_codigo_lector(self.campo_filtro.text())
+        self.campo_filtro.setText(criterio)
         try:
             productos = self._contexto.gestion_catalogo.consultar_productos(
-                criterio=self.campo_filtro.text(),
+                criterio=criterio,
                 actor_id=self._usuario.id,
                 incluir_desactivados=self.casilla_ver_desactivados.isChecked(),
             )
@@ -262,9 +273,11 @@ class PantallaGestionarProductos(QWidget):
             self._mostrar_error(str(exc))
             return None
 
+        codigo = normalizar_codigo_lector(self.campo_codigo.text())
+        self.campo_codigo.setText(codigo)
         try:
             creado = self._contexto.gestion_catalogo.crear_producto(
-                codigo=self.campo_codigo.text(),
+                codigo=codigo,
                 nombre=self.campo_nombre.text(),
                 categoria=self.campo_categoria.text(),
                 talle=self.campo_talle.text(),
@@ -298,9 +311,11 @@ class PantallaGestionarProductos(QWidget):
             self._mostrar_error(str(exc))
             return None
 
+        codigo = normalizar_codigo_lector(self.campo_codigo.text())
+        self.campo_codigo.setText(codigo)
         try:
             modificado = self._contexto.gestion_catalogo.modificar_producto(
-                codigo=self.campo_codigo.text(),
+                codigo=codigo,
                 actor_id=self._usuario.id,
                 nombre=self.campo_nombre.text(),
                 categoria=self.campo_categoria.text(),
@@ -324,7 +339,21 @@ class PantallaGestionarProductos(QWidget):
 
     def ejecutar_desactivacion_producto(self) -> DatosProductoCatalogo | None:
         """Variante C: Desactiva el producto y pone su stock en cero."""
-        codigo = self.campo_codigo.text()
+        codigo = normalizar_codigo_lector(self.campo_codigo.text())
+        self.campo_codigo.setText(codigo)
+        if codigo:
+            confirmado = solicitar_confirmacion_accion(
+                self,
+                "Confirmar desactivación de producto",
+                f"¿Está seguro de que desea desactivar el producto '{codigo}'?\n"
+                "Esta acción pondrá su stock en 0.",
+                confirmador=self.confirmador_accion,
+                exigir_dialogo_modal=self.requerir_confirmacion_modal,
+            )
+            if not confirmado:
+                self._mostrar_exito("Desactivación cancelada por el usuario.")
+                return None
+
         try:
             desactivado = self._contexto.gestion_catalogo.desactivar_producto(
                 codigo=codigo,
@@ -345,7 +374,8 @@ class PantallaGestionarProductos(QWidget):
 
     def ejecutar_reactivacion_producto(self) -> DatosProductoCatalogo | None:
         """Reactiva un producto previamente desactivado manteniendo su stock en cero."""
-        codigo = self.campo_codigo.text()
+        codigo = normalizar_codigo_lector(self.campo_codigo.text())
+        self.campo_codigo.setText(codigo)
         try:
             reactivado = self._contexto.gestion_catalogo.reactivar_producto(
                 codigo=codigo,

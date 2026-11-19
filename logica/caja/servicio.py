@@ -66,7 +66,7 @@ def _normalizar_monto_no_negativo(valor: Decimal, nombre_campo: str) -> Decimal:
 
 
 def _normalizar_montos_contados(
-    montos_contados: Mapping[MedioPago | str, Decimal],
+    montos_contados: Mapping[MedioPago, Decimal] | Mapping[str, Decimal] | Mapping[MedioPago | str, Decimal],
 ) -> dict[MedioPago, Decimal]:
     """Valida y normaliza el mapa de montos contados por medio de pago (CU 6.4 paso 3)."""
     if not isinstance(montos_contados, Mapping):
@@ -175,7 +175,9 @@ class ServicioCaja:
         )
 
         def _operacion_abrir(sesion: Session) -> DatosJornadaCaja:
-            existente = self._obtener_jornada_abierta_en_sesion(sesion)
+            existente = self._obtener_jornada_abierta_en_sesion(
+                sesion, bloquear=True
+            )
             if existente is not None:
                 logger.warning(
                     "Rechazo de apertura de caja (CU 6.3 Extension 2a): ya existe la jornada abierta id=%s.",
@@ -244,12 +246,14 @@ class ServicioCaja:
         self._gestion_usuarios.exigir_permiso(actor_id, Permiso.CERRAR_CAJA)
 
         with self._persistencia.sesion_lectura() as sesion:
-            jornada = self._exigir_jornada_abierta_en_sesion(sesion)
+            jornada = self._exigir_jornada_abierta_en_sesion(
+                sesion, bloquear=True
+            )
             return self._calcular_esperado_en_sesion(sesion, jornada)
 
     def previsualizar_arqueo(
         self,
-        montos_contados: Mapping[MedioPago | str, Decimal],
+        montos_contados: Mapping[MedioPago, Decimal] | Mapping[str, Decimal] | Mapping[MedioPago | str, Decimal],
         *,
         actor_id: UUID,
         operacion_en_curso: bool = False,
@@ -260,12 +264,14 @@ class ServicioCaja:
         contados_limpios = _normalizar_montos_contados(montos_contados)
 
         with self._persistencia.sesion_lectura() as sesion:
-            jornada = self._exigir_jornada_abierta_en_sesion(sesion)
+            jornada = self._exigir_jornada_abierta_en_sesion(
+                sesion, bloquear=True
+            )
             return self._construir_resumen_arqueo(sesion, jornada, contados_limpios)
 
     def cerrar_caja(
         self,
-        montos_contados: Mapping[MedioPago | str, Decimal],
+        montos_contados: Mapping[MedioPago, Decimal] | Mapping[str, Decimal] | Mapping[MedioPago | str, Decimal],
         *,
         actor_id: UUID,
         operacion_en_curso: bool = False,
@@ -279,7 +285,9 @@ class ServicioCaja:
             self._verificar_sin_operacion_en_curso(
                 operacion_en_curso=operacion_en_curso
             )
-            jornada = self._exigir_jornada_abierta_en_sesion(sesion)
+            jornada = self._exigir_jornada_abierta_en_sesion(
+                sesion, bloquear=True
+            )
             resumen = self._construir_resumen_arqueo(
                 sesion, jornada, contados_limpios
             )
@@ -342,8 +350,17 @@ class ServicioCaja:
             )
 
     @staticmethod
-    def _obtener_jornada_abierta_en_sesion(sesion: Session) -> JornadaCaja | None:
+    def _obtener_jornada_abierta_en_sesion(
+        sesion: Session,
+        *,
+        bloquear: bool = False,
+    ) -> JornadaCaja | None:
         """Busca la unica jornada de caja abierta dentro de la sesion provista."""
+        if bloquear:
+            consulta_bloqueo = select(JornadaCaja).where(
+                JornadaCaja.abierta.is_(True)
+            ).with_for_update()
+            return sesion.scalars(consulta_bloqueo).first()
         consulta = (
             select(JornadaCaja)
             .options(joinedload(JornadaCaja.arqueos))
@@ -352,9 +369,16 @@ class ServicioCaja:
         return sesion.scalars(consulta).unique().first()
 
     @classmethod
-    def _exigir_jornada_abierta_en_sesion(cls, sesion: Session) -> JornadaCaja:
+    def _exigir_jornada_abierta_en_sesion(
+        cls,
+        sesion: Session,
+        *,
+        bloquear: bool = False,
+    ) -> JornadaCaja:
         """Obtiene la jornada abierta en la sesion o lanza ErrorCajaCerrada."""
-        jornada = cls._obtener_jornada_abierta_en_sesion(sesion)
+        jornada = cls._obtener_jornada_abierta_en_sesion(
+            sesion, bloquear=bloquear
+        )
         if jornada is None:
             logger.warning(
                 "Operacion de caja rechazada: no existe una jornada de caja abierta."

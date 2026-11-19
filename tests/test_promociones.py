@@ -12,14 +12,13 @@ from uuid import UUID, uuid4
 
 import pytest
 from PySide6.QtWidgets import QApplication
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import select
 
 from acceso_datos import (
     Pago,
     Promocion,
     ProveedorBaseDatosLocal,
     ServicioPersistencia,
-    Venta,
     ejecutar_migraciones,
     revertir_migraciones,
 )
@@ -41,8 +40,6 @@ from logica.ventas import (
     DatosPagoVenta,
     DobleEmisionComprobantes,
     DobleImpresion,
-    ErrorPagoExcedeTotal,
-    ErrorPagoInsuficiente,
     ErrorPagoInvalidoVenta,
     ErrorPromocionDuplicada,
     ErrorPromocionInvalida,

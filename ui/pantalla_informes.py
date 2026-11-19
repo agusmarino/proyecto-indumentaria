@@ -94,6 +94,7 @@ class PantallaConsultarInformes(QWidget):
 
         self.campo_jornada_id = QLineEdit(grupo_parametros)
         self.campo_jornada_id.setPlaceholderText("UUID de la jornada de caja")
+        self.campo_jornada_id.returnPressed.connect(self.generar_informe)
         self.boton_usar_jornada_abierta = QPushButton(
             "Usar jornada abierta", grupo_parametros
         )
@@ -117,18 +118,28 @@ class PantallaConsultarInformes(QWidget):
         self.campo_mes.setMaximum(12)
         self.campo_mes.setValue(hoy.month)
 
+        self.etiqueta_jornada_id = QLabel("Jornada ID:", grupo_parametros)
+        self.etiqueta_fecha_sem = QLabel("Fecha sem.:", grupo_parametros)
+        self.etiqueta_anio = QLabel("Anio:", grupo_parametros)
+        self.etiqueta_mes = QLabel("Mes:", grupo_parametros)
+
         fila_periodo.addWidget(QLabel("Periodo:", grupo_parametros))
         fila_periodo.addWidget(self.combo_tipo_periodo)
-        fila_periodo.addWidget(QLabel("Jornada ID:", grupo_parametros))
+        fila_periodo.addWidget(self.etiqueta_jornada_id)
         fila_periodo.addWidget(self.campo_jornada_id, stretch=1)
         fila_periodo.addWidget(self.boton_usar_jornada_abierta)
-        fila_periodo.addWidget(QLabel("Fecha sem.:", grupo_parametros))
+        fila_periodo.addWidget(self.etiqueta_fecha_sem)
         fila_periodo.addWidget(self.campo_fecha_referencia)
-        fila_periodo.addWidget(QLabel("Anio:", grupo_parametros))
+        fila_periodo.addWidget(self.etiqueta_anio)
         fila_periodo.addWidget(self.campo_anio)
-        fila_periodo.addWidget(QLabel("Mes:", grupo_parametros))
+        fila_periodo.addWidget(self.etiqueta_mes)
         fila_periodo.addWidget(self.campo_mes)
         diseno_param.addLayout(fila_periodo)
+
+        self.combo_tipo_periodo.currentIndexChanged.connect(
+            self._actualizar_controles_periodo
+        )
+        self._actualizar_controles_periodo()
 
         fila_filtros = QHBoxLayout()
         self.combo_filtro_medio = QComboBox(grupo_parametros)
@@ -207,6 +218,37 @@ class PantallaConsultarInformes(QWidget):
         self.etiqueta_estado = QLabel("", self)
         self.etiqueta_estado.setWordWrap(True)
         diseno.addWidget(self.etiqueta_estado)
+
+    def _actualizar_controles_periodo(self) -> None:
+        """Habilita y muestra unicamente los parametros correspondientes al periodo elegido."""
+        periodo_str = str(
+            self.combo_tipo_periodo.currentData()
+            or TipoPeriodoInforme.JORNADA.value
+        )
+        es_jornada = periodo_str == TipoPeriodoInforme.JORNADA.value
+        es_semanal = periodo_str == TipoPeriodoInforme.SEMANAL.value
+        es_mensual = periodo_str == TipoPeriodoInforme.MENSUAL.value
+
+        for widget_j in (
+            self.etiqueta_jornada_id,
+            self.campo_jornada_id,
+            self.boton_usar_jornada_abierta,
+        ):
+            widget_j.setEnabled(es_jornada)
+            widget_j.setVisible(es_jornada)
+
+        for widget_s in (self.etiqueta_fecha_sem, self.campo_fecha_referencia):
+            widget_s.setEnabled(es_semanal)
+            widget_s.setVisible(es_semanal)
+
+        for widget_m in (
+            self.etiqueta_anio,
+            self.campo_anio,
+            self.etiqueta_mes,
+            self.campo_mes,
+        ):
+            widget_m.setEnabled(es_mensual)
+            widget_m.setVisible(es_mensual)
 
     def actualizar_usuario(self, usuario: DatosUsuario) -> None:
         """Actualiza el usuario activo en la pantalla."""

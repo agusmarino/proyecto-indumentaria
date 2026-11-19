@@ -60,7 +60,7 @@ class GestionCaja(Protocol):
 
     def previsualizar_arqueo(
         self,
-        montos_contados: Mapping[MedioPago | str, Decimal],
+        montos_contados: Mapping[MedioPago, Decimal] | Mapping[str, Decimal] | Mapping[MedioPago | str, Decimal],
         *,
         actor_id: UUID,
         operacion_en_curso: bool = False,
@@ -70,7 +70,7 @@ class GestionCaja(Protocol):
 
     def cerrar_caja(
         self,
-        montos_contados: Mapping[MedioPago | str, Decimal],
+        montos_contados: Mapping[MedioPago, Decimal] | Mapping[str, Decimal] | Mapping[MedioPago | str, Decimal],
         *,
         actor_id: UUID,
         operacion_en_curso: bool = False,

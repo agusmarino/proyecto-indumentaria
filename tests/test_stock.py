@@ -16,7 +16,6 @@ from sqlalchemy import create_engine, select, text
 from acceso_datos import (
     Ajuste,
     ItemRecepcion,
-    Producto,
     ProveedorBaseDatosLocal,
     Recepcion,
     ServicioPersistencia,

@@ -1,6 +1,8 @@
 """Pantalla del caso de uso 6.10: Anular una venta."""
 
+from collections.abc import Callable
 import logging
+from uuid import UUID
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
@@ -37,6 +39,7 @@ from ui.contexto import (
     formatear_moneda,
     parsear_entero,
     parsear_uuid,
+    solicitar_confirmacion_accion,
 )
 from ui.estilos import (
     estilizar_boton,
@@ -44,6 +47,7 @@ from ui.estilos import (
     estilizar_titulo_pantalla,
     mostrar_mensaje_estado,
 )
+from ui.trabajadores import ejecutar_en_segundo_plano
 
 logger = logging.getLogger("indumentaria.ui.anular_venta")
 
@@ -64,6 +68,9 @@ class PantallaAnularVenta(QWidget):
         self._usuario = usuario
         self.venta_seleccionada: DatosVenta | None = None
         self.ultima_anulacion: DatosAnulacionVenta | None = None
+        self.confirmador_accion: Callable[[str, str], bool] | None = None
+        self.requerir_confirmacion_modal: bool = False
+        self.ejecucion_asincrona: bool | None = None
         self.ultimo_error: str = ""
         self.ultimo_mensaje: str = ""
 
@@ -146,7 +153,7 @@ class PantallaAnularVenta(QWidget):
             self.grupo_contingencia_nc,
         )
         estilizar_boton(self.boton_reintentar_nc, "advertencia")
-        self.boton_reintentar_nc.clicked.connect(self.confirmar_anulacion)
+        self.boton_reintentar_nc.clicked.connect(self._disparar_anulacion)
         fila_nc.addWidget(self.etiqueta_falla_nc, stretch=1)
         fila_nc.addWidget(self.boton_reintentar_nc)
         self.grupo_contingencia_nc.setVisible(False)
@@ -159,7 +166,7 @@ class PantallaAnularVenta(QWidget):
         )
         estilizar_boton(self.boton_confirmar_anulacion, "peligro")
         self.boton_confirmar_anulacion.clicked.connect(
-            self.confirmar_anulacion
+            self._disparar_anulacion
         )
         self.boton_cancelar = QPushButton("Cancelar / Limpiar", self)
         estilizar_boton(self.boton_cancelar, "secundario")
@@ -222,32 +229,36 @@ class PantallaAnularVenta(QWidget):
         )
         return venta
 
-    def confirmar_anulacion(self) -> DatosAnulacionVenta | None:
-        """Pasos 4 a 6: Confirma la anulacion de la venta seleccionada."""
+    def _preparar_anulacion(self) -> UUID | None:
         if self.venta_seleccionada is None:
             self._mostrar_error("Busque y seleccione una venta antes de anular.")
             return None
 
+        comp = self.venta_seleccionada.comprobante
+        aviso_fiscal = (
+            "\nSe emitirá una Nota de Crédito B irreversible ante ARCA."
+            if str(comp.tipo_comprobante) == TipoComprobanteVenta.FACTURA_B.value
+            else ""
+        )
+        confirmado = solicitar_confirmacion_accion(
+            self,
+            "Confirmar anulación de venta",
+            f"¿Está seguro de que desea anular la venta Comprobante #{comp.numero_comprobante} "
+            f"por {formatear_moneda(self.venta_seleccionada.total)}?"
+            f"{aviso_fiscal}",
+            confirmador=self.confirmador_accion,
+            exigir_dialogo_modal=self.requerir_confirmacion_modal,
+        )
+        if not confirmado:
+            self._mostrar_exito("Anulación cancelada por el usuario.")
+            return None
+
         self.grupo_contingencia_nc.setVisible(False)
+        return self.venta_seleccionada.id
 
-        try:
-            resultado = self._contexto.gestion_ventas.anular_venta(
-                self.venta_seleccionada.id,
-                actor_id=self._usuario.id,
-            )
-        except ErrorEmisionNotaCreditoARCA as exc:
-            logger.warning(
-                "Falla de ARCA al emitir NC en anulacion UI: %s", exc
-            )
-            self.etiqueta_falla_nc.setText(str(exc))
-            self.grupo_contingencia_nc.setVisible(True)
-            self._mostrar_error(str(exc))
-            return None
-        except (ErrorVentas, ErrorCaja, ErrorStock, ErrorUsuarios) as exc:
-            logger.warning("Rechazo de anulacion de venta en UI: %s", exc)
-            self._mostrar_error(str(exc))
-            return None
-
+    def _procesar_exito_anulacion(
+        self, resultado: DatosAnulacionVenta
+    ) -> DatosAnulacionVenta:
         self.ultima_anulacion = resultado
         self.venta_seleccionada = resultado.venta
         self._mostrar_detalle_venta(resultado.venta)
@@ -263,6 +274,65 @@ class PantallaAnularVenta(QWidget):
         )
         self.venta_anulada.emit(resultado)
         return resultado
+
+    def _procesar_error_anulacion(self, exc: Exception) -> None:
+        if isinstance(exc, ErrorEmisionNotaCreditoARCA):
+            logger.warning(
+                "Falla de ARCA al emitir NC en anulacion UI: %s", exc
+            )
+            self.etiqueta_falla_nc.setText(str(exc))
+            self.grupo_contingencia_nc.setVisible(True)
+            self._mostrar_error(str(exc))
+        elif isinstance(exc, (ErrorVentas, ErrorCaja, ErrorStock, ErrorUsuarios)):
+            logger.warning("Rechazo de anulacion de venta en UI: %s", exc)
+            self._mostrar_error(str(exc))
+        else:
+            logger.exception("Error inesperado al anular venta en UI: %s", exc)
+            self._mostrar_error(f"Error al anular la venta: {exc}")
+
+    def _disparar_anulacion(self) -> None:
+        venta_id = self._preparar_anulacion()
+        if venta_id is None:
+            return
+        actor_id = self._usuario.id
+        ejecucion_sincrona = (
+            None
+            if self.ejecucion_asincrona is None
+            else not self.ejecucion_asincrona
+        )
+        ejecutar_en_segundo_plano(
+            lambda: self._contexto.gestion_ventas.anular_venta(
+                venta_id,
+                actor_id=actor_id,
+            ),
+            al_exito=lambda r: self._procesar_exito_anulacion(r),
+            al_error=self._procesar_error_anulacion,
+            controles_a_deshabilitar=(
+                self.boton_confirmar_anulacion,
+                self.boton_reintentar_nc,
+                self.boton_cancelar,
+            ),
+            mensaje_progreso="Anulando venta y comunicando con ARCA...",
+            etiqueta_estado=self.etiqueta_estado,
+            ejecucion_sincrona=ejecucion_sincrona,
+        )
+
+    def confirmar_anulacion(self) -> DatosAnulacionVenta | None:
+        """Pasos 4 a 6: Confirma la anulacion de la venta seleccionada."""
+        venta_id = self._preparar_anulacion()
+        if venta_id is None:
+            return None
+
+        try:
+            resultado = self._contexto.gestion_ventas.anular_venta(
+                venta_id,
+                actor_id=self._usuario.id,
+            )
+        except Exception as exc:  # noqa: BLE001
+            self._procesar_error_anulacion(exc)
+            return None
+
+        return self._procesar_exito_anulacion(resultado)
 
     def limpiar_seleccion(self) -> None:
         """Extension *a: Descarta la operacion sin anular la venta."""

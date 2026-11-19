@@ -1,5 +1,6 @@
 """Pantalla del caso de uso 6.4: Cerrar caja y realizar arqueo por medio de pago."""
 
+from collections.abc import Callable
 from decimal import Decimal
 import logging
 
@@ -32,6 +33,7 @@ from ui.contexto import (
     etiqueta_medio_pago,
     formatear_moneda,
     parsear_decimal,
+    solicitar_confirmacion_accion,
 )
 from ui.estilos import (
     estilizar_boton,
@@ -60,6 +62,8 @@ class PantallaCerrarCaja(QWidget):
         self.esperados_actuales: dict[MedioPago, Decimal] = {}
         self.ultimo_resumen_arqueo: ResumenArqueoCaja | None = None
         self.ultima_jornada_cerrada: DatosJornadaCaja | None = None
+        self.confirmador_accion: Callable[[str, str], bool] | None = None
+        self.requerir_confirmacion_modal: bool = False
         self.ultimo_error: str = ""
         self.ultimo_mensaje: str = ""
 
@@ -155,6 +159,24 @@ class PantallaCerrarCaja(QWidget):
         """Actualiza el usuario activo en la pantalla."""
         self._usuario = usuario
 
+    def configurar_estado_caja(self, caja_abierta: bool) -> None:
+        """Habilita o deshabilita los controles de arqueo segun si la caja esta abierta o cerrada."""
+        self.boton_calcular_esperado.setEnabled(caja_abierta)
+        self.boton_autocompletar_esperado.setEnabled(caja_abierta)
+        self.boton_previsualizar.setEnabled(caja_abierta)
+        self.boton_confirmar_cierre.setEnabled(caja_abierta)
+        for campo in self.campos_contado.values():
+            campo.setEnabled(caja_abierta)
+
+        if not caja_abierta:
+            self.esperados_actuales = {}
+            for etiqueta in self.etiquetas_esperado.values():
+                etiqueta.setText("Esperado: -")
+            self._mostrar_aviso(
+                "No hay una caja abierta actualmente. Para poder operar y realizar arqueos, "
+                "debe abrir una jornada desde el menú 'Abrir caja'."
+            )
+
     def cargar_esperado_arqueo(self) -> dict[MedioPago, Decimal] | None:
         """Calcula y muestra el monto esperado por cada medio de pago (CU 6.4 paso 2)."""
         try:
@@ -164,6 +186,10 @@ class PantallaCerrarCaja(QWidget):
         except (ErrorCaja, ErrorUsuarios) as exc:
             logger.warning("No se pudo calcular esperado de arqueo en UI: %s", exc)
             self._mostrar_error(str(exc))
+            return None
+        except Exception as exc:
+            logger.exception("Error inesperado al calcular esperado de arqueo en UI: %s", exc)
+            self._mostrar_error(f"Error al calcular esperado de arqueo: {exc}")
             return None
 
         self.esperados_actuales = esperados
@@ -237,6 +263,19 @@ class PantallaCerrarCaja(QWidget):
         if montos is None:
             return None
 
+        total_contado = sum(montos.values(), Decimal("0.00"))
+        confirmado = solicitar_confirmacion_accion(
+            self,
+            "Confirmar cierre de caja",
+            f"¿Está seguro de que desea cerrar la jornada de caja actual "
+            f"(Total contado: {formatear_moneda(total_contado)})?",
+            confirmador=self.confirmador_accion,
+            exigir_dialogo_modal=self.requerir_confirmacion_modal,
+        )
+        if not confirmado:
+            self._mostrar_exito("Cierre de caja cancelado por el usuario.")
+            return None
+
         try:
             jornada_cerrada = self._contexto.gestion_caja.cerrar_caja(
                 montos,
@@ -245,6 +284,10 @@ class PantallaCerrarCaja(QWidget):
         except (ErrorCaja, ErrorUsuarios) as exc:
             logger.warning("Rechazo de cierre de caja en UI: %s", exc)
             self._mostrar_error(str(exc))
+            return None
+        except Exception as exc:
+            logger.exception("Error inesperado al cerrar caja en UI: %s", exc)
+            self._mostrar_error(f"Error al cerrar caja: {exc}")
             return None
 
         self.ultima_jornada_cerrada = jornada_cerrada
@@ -260,6 +303,7 @@ class PantallaCerrarCaja(QWidget):
             )
 
         self.caja_cerrada.emit(jornada_cerrada)
+        self.configurar_estado_caja(False)
         return jornada_cerrada
 
     def _poblar_tabla_arqueo(self, arqueos: tuple) -> None:

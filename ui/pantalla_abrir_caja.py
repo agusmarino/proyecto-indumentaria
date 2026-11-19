@@ -107,20 +107,29 @@ class PantallaAbrirCaja(QWidget):
             jornada = self._contexto.gestion_caja.obtener_jornada_abierta(
                 actor_id=self._usuario.id
             )
-        except (ErrorCaja, ErrorUsuarios) as exc:
+        except (ErrorCaja, ErrorUsuarios, Exception) as exc:
             self._mostrar_error(str(exc))
             return None
 
         self.jornada_actual = jornada
-        if jornada is None:
+        esta_abierta = jornada is not None and bool(getattr(jornada, "abierta", False))
+        self.campo_monto_inicial.setEnabled(not esta_abierta)
+        self.boton_abrir_caja.setEnabled(not esta_abierta)
+
+        if jornada is None or not getattr(jornada, "abierta", False):
             self.etiqueta_jornada_actual.setText(
                 "Estado: Caja cerrada (lista para abrir una nueva jornada)."
             )
+            if not self.ultimo_error:
+                self.etiqueta_estado.setText("")
         else:
             self.etiqueta_jornada_actual.setText(
                 f"Estado: Caja ABIERTA (ID: {jornada.id} | "
                 f"Apertura: {formatear_fecha_hora(jornada.fecha_apertura)} | "
                 f"Monto inicial: {formatear_moneda(jornada.monto_inicial_efectivo)})"
+            )
+            self._mostrar_aviso(
+                "Ya existe una jornada de caja abierta. Para cerrarla o ver arqueo, vaya a 'Cerrar caja'."
             )
         return jornada
 
@@ -146,6 +155,10 @@ class PantallaAbrirCaja(QWidget):
             logger.warning("Rechazo de apertura de caja en UI: %s", exc)
             self._mostrar_error(str(exc))
             return None
+        except Exception as exc:
+            logger.exception("Error inesperado al abrir caja en UI: %s", exc)
+            self._mostrar_error(f"Error al abrir caja: {exc}")
+            return None
 
         self.jornada_actual = jornada
         self.campo_monto_inicial.clear()
@@ -161,6 +174,16 @@ class PantallaAbrirCaja(QWidget):
         self.ultimo_error = mensaje
         self.ultimo_mensaje = ""
         mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=True)
+
+    def _mostrar_aviso(self, mensaje: str) -> None:
+        self.ultimo_error = ""
+        self.ultimo_mensaje = mensaje
+        self.etiqueta_estado.setStyleSheet(
+            "background-color: #FFFBEB; color: #B45309; "
+            "border: 1.5px solid #FCD34D; border-radius: 8px; "
+            "padding: 8px 12px; font-weight: 700;"
+        )
+        self.etiqueta_estado.setText(mensaje)
 
     def _mostrar_exito(self, mensaje: str) -> None:
         self.ultimo_error = ""

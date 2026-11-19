@@ -512,7 +512,11 @@ class ServicioStock:
 
         def _operacion_cero(sesion: Session) -> None:
             ahora = _ahora_buenos_aires()
-            stk = sesion.get(Stock, codigo_limpio)
+            stk = sesion.scalar(
+                select(Stock)
+                .where(Stock.codigo_producto == codigo_limpio)
+                .with_for_update()
+            )
             if stk is not None:
                 stk.cantidad = 0
                 stk.actualizado_en = ahora
@@ -549,29 +553,32 @@ class ServicioStock:
 
         def _operacion_descontar(sesion: Session) -> None:
             ahora = _ahora_buenos_aires()
-            for codigo_limpio, cantidad_total in acumulado_por_codigo.items():
-                consulta = (
+            for codigo_limpio in sorted(acumulado_por_codigo):
+                cantidad_total = acumulado_por_codigo[codigo_limpio]
+                producto = sesion.scalar(
                     select(Producto)
-                    .options(joinedload(Producto.stock))
                     .where(Producto.codigo == codigo_limpio)
+                    .with_for_update()
                 )
-                producto = sesion.scalar(consulta)
                 if producto is None or not producto.activo:
                     raise ErrorProductoStockNoEncontrado(
                         f"El producto con codigo '{codigo_limpio}' no existe o esta desactivado."
                     )
-                disponible = (
-                    producto.stock.cantidad if producto.stock is not None else 0
+                stk = sesion.scalar(
+                    select(Stock)
+                    .where(Stock.codigo_producto == codigo_limpio)
+                    .with_for_update()
                 )
+                disponible = stk.cantidad if stk is not None else 0
                 if disponible <= 0 or disponible < cantidad_total:
                     raise ErrorStockInsuficiente(
                         codigo_producto=codigo_limpio,
                         stock_disponible=disponible,
                         cantidad_solicitada=cantidad_total,
                     )
-                assert producto.stock is not None
-                producto.stock.cantidad = disponible - cantidad_total
-                producto.stock.actualizado_en = ahora
+                assert stk is not None
+                stk.cantidad = disponible - cantidad_total
+                stk.actualizado_en = ahora
             sesion.flush()
 
         self._persistencia.ejecutar_escritura(_operacion_descontar)
@@ -605,28 +612,32 @@ class ServicioStock:
 
         def _operacion_reponer(sesion: Session) -> None:
             ahora = _ahora_buenos_aires()
-            for codigo_limpio, cantidad_total in acumulado_por_codigo.items():
-                consulta = (
+            for codigo_limpio in sorted(acumulado_por_codigo):
+                cantidad_total = acumulado_por_codigo[codigo_limpio]
+                producto = sesion.scalar(
                     select(Producto)
-                    .options(joinedload(Producto.stock))
                     .where(Producto.codigo == codigo_limpio)
+                    .with_for_update()
                 )
-                producto = sesion.scalar(consulta)
                 if producto is None:
                     raise ErrorProductoStockNoEncontrado(
                         f"El producto con codigo '{codigo_limpio}' no existe en el catalogo."
                     )
-                if producto.stock is None:
+                stk = sesion.scalar(
+                    select(Stock)
+                    .where(Stock.codigo_producto == codigo_limpio)
+                    .with_for_update()
+                )
+                if stk is None:
                     nuevo_stk = Stock(
                         codigo_producto=codigo_limpio,
                         cantidad=cantidad_total,
                         actualizado_en=ahora,
                     )
-                    producto.stock = nuevo_stk
                     sesion.add(nuevo_stk)
                 else:
-                    producto.stock.cantidad += cantidad_total
-                    producto.stock.actualizado_en = ahora
+                    stk.cantidad += cantidad_total
+                    stk.actualizado_en = ahora
             sesion.flush()
 
         self._persistencia.ejecutar_escritura(_operacion_reponer)
@@ -647,12 +658,11 @@ class ServicioStock:
         actor_id: UUID,
     ) -> DatosAjusteStock:
         """Aplica el ajuste de stock y persiste el registro de Ajuste dentro de una sesion activa."""
-        consulta = (
+        producto = sesion.scalar(
             select(Producto)
-            .options(joinedload(Producto.stock))
             .where(Producto.codigo == codigo_limpio)
+            .with_for_update()
         )
-        producto = sesion.scalar(consulta)
         if producto is None:
             logger.warning(
                 "Rechazo de ajuste de stock (CU 6.9 Extension 2a): el codigo '%s' no existe.",
@@ -662,6 +672,12 @@ class ServicioStock:
                 f"El producto con codigo '{codigo_limpio}' no existe en el catalogo."
             )
 
+        stk = sesion.scalar(
+            select(Stock)
+            .where(Stock.codigo_producto == codigo_limpio)
+            .with_for_update()
+        )
+
         ahora = _ahora_buenos_aires()
         producto_reactivado = False
         if not producto.activo:
@@ -669,21 +685,18 @@ class ServicioStock:
             producto.actualizado_en = ahora
             producto_reactivado = True
 
-        cantidad_anterior = (
-            producto.stock.cantidad if producto.stock is not None else 0
-        )
+        cantidad_anterior = stk.cantidad if stk is not None else 0
 
-        if producto.stock is None:
+        if stk is None:
             nuevo_stock = Stock(
                 codigo_producto=codigo_limpio,
                 cantidad=cantidad_valida,
                 actualizado_en=ahora,
             )
-            producto.stock = nuevo_stock
             sesion.add(nuevo_stock)
         else:
-            producto.stock.cantidad = cantidad_valida
-            producto.stock.actualizado_en = ahora
+            stk.cantidad = cantidad_valida
+            stk.actualizado_en = ahora
 
         registro_ajuste = Ajuste(
             codigo_producto=codigo_limpio,

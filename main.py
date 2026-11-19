@@ -19,6 +19,7 @@ from acceso_datos import (
     crear_proveedores_desde_configuracion,
     ejecutar_migraciones,
     inicializar_base_datos,
+    sincronizar_usuarios_base_nube,
 )
 from configuracion import (
     Configuracion,
@@ -29,11 +30,7 @@ from configuracion import (
 )
 from importacion import AnalizadorArchivosColeccion
 from integracion_arca import (
-    ClienteServiciosWebARCA,
     EmisionComprobantes,
-    ServicioEmisionComprobantes,
-    ServiciosWebARCA,
-    SimuladorServiciosWebARCA,
     crear_emision_comprobantes_desde_configuracion,
 )
 from logica.caja import ServicioCaja
@@ -42,9 +39,6 @@ from logica.informes import ServicioInformes
 from logica.stock import ServicioStock
 from logica.usuarios import RolUsuario, ServicioUsuarios
 from logica.ventas import (
-    DatosComercioImpresion,
-    DobleImpresion,
-    ImpresoraTermicaEscpos,
     Impresion,
     ServicioVentas,
     crear_proveedor_impresion_desde_configuracion,
@@ -236,7 +230,12 @@ def ejecutar_interfaz_grafica(
     """Inicializa la aplicacion PySide6, autentica al usuario y muestra la ventana principal."""
     from PySide6.QtWidgets import QApplication, QMessageBox
 
-    app = QApplication.instance() or QApplication(sys.argv)
+    instancia_app = QApplication.instance()
+    app = (
+        instancia_app
+        if isinstance(instancia_app, QApplication)
+        else QApplication(sys.argv)
+    )
     app.setApplicationName("Sistema de Indumentaria")
     aplicar_tema_aplicacion(app)
 
@@ -250,6 +249,21 @@ def ejecutar_interfaz_grafica(
         entorno = construir_contexto_aplicacion(
             configuracion, ruta_env=ruta_env
         )
+        if entorno.bd_nube is not None:
+            try:
+                sincronizados = sincronizar_usuarios_base_nube(
+                    entorno.bd_local, entorno.bd_nube
+                )
+                if sincronizados > 0:
+                    logger.info(
+                        "Se sincronizaron %d usuarios desde la nube hacia la base local.",
+                        sincronizados,
+                    )
+            except Exception as exc:
+                logger.warning(
+                    "No se pudieron sincronizar usuarios desde la nube al iniciar: %s",
+                    exc,
+                )
     except Exception as exc:
         logger.exception("Error al inicializar la base de datos o los servicios.")
         QMessageBox.critical(
