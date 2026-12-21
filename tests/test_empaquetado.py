@@ -12,7 +12,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtWidgets import QApplication
-from sqlalchemy import inspect
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import make_url
 
 from acceso_datos import (
     asegurar_base_datos_existe,
@@ -42,9 +43,42 @@ def qapp() -> QApplication:
     return instancia
 
 
+def _eliminar_bases_prueba(url_admin: str, nombres_bd: tuple[str, ...]) -> None:
+    """Elimina bases temporales si existen usando autocommit."""
+    motor_admin = create_engine(url_admin, isolation_level="AUTOCOMMIT")
+    try:
+        with motor_admin.connect() as conexion:
+            for nombre_bd in nombres_bd:
+                conexion.execute(
+                    text(f'DROP DATABASE IF EXISTS "{nombre_bd}" WITH (FORCE)')
+                )
+    finally:
+        motor_admin.dispose()
+
+
 @pytest.fixture(scope="module")
-def servidor_postgresql_instalador() -> Iterator[tuple[Path, int]]:
-    """Inicia un cluster PostgreSQL temporal limpio (sin crear la base de la aplicacion de antemano)."""
+def servidor_postgresql_instalador() -> Iterator[tuple[str, str]]:
+    """Provee URLs a dos bases inexistentes (sobre URL_BD_LOCAL_PRUEBA o un cluster temporal)."""
+    nombres_bd = ("indumentaria_instalada", "indumentaria_cli_setup")
+    url_env = os.getenv("URL_BD_LOCAL_PRUEBA", "").strip()
+    if url_env:
+        url_base = make_url(url_env)
+        url_admin = url_base.set(database="postgres").render_as_string(
+            hide_password=False
+        )
+        url_bd_nueva = url_base.set(database=nombres_bd[0]).render_as_string(
+            hide_password=False
+        )
+        url_bd_cli = url_base.set(database=nombres_bd[1]).render_as_string(
+            hide_password=False
+        )
+        _eliminar_bases_prueba(url_admin, nombres_bd)
+        try:
+            yield url_bd_nueva, url_bd_cli
+        finally:
+            _eliminar_bases_prueba(url_admin, nombres_bd)
+        return
+
     directorio_temporal = Path(tempfile.mkdtemp(prefix="pg_pkg_", dir="/tmp"))
     dir_datos = directorio_temporal / "data"
     dir_socket = directorio_temporal / "sock"
@@ -110,7 +144,10 @@ def servidor_postgresql_instalador() -> Iterator[tuple[Path, int]]:
                 f"No se pudo iniciar PostgreSQL temporal: {res_pg.stderr}\n{detalle_log}"
             )
 
-        yield dir_socket, puerto
+        yield (
+            f"postgresql+psycopg:///{nombres_bd[0]}?host={dir_socket}&port={puerto}&user=postgres",
+            f"postgresql+psycopg:///{nombres_bd[1]}?host={dir_socket}&port={puerto}&user=postgres",
+        )
     finally:
         if (dir_datos / "postmaster.pid").exists():
             subprocess.run(
@@ -210,17 +247,14 @@ def test_ruta_migraciones_en_modo_congelado_pyinstaller(
 
 
 def test_aprovisionamiento_bd_y_cli_instalador(
-    servidor_postgresql_instalador: tuple[Path, int],
+    servidor_postgresql_instalador: tuple[str, str],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     qapp: QApplication,
 ) -> None:
     """Verifica la creacion automatica de la BD local, aplicacion de migraciones y flujo de primer inicio."""
     _ = qapp
-    dir_socket, puerto = servidor_postgresql_instalador
-    url_bd_nueva = (
-        f"postgresql+psycopg:///indumentaria_instalada?host={dir_socket}&port={puerto}&user=postgres"
-    )
+    url_bd_nueva, url_bd_cli = servidor_postgresql_instalador
 
     # 1. La primera vez crea la base de datos y devuelve True
     fue_creada = asegurar_base_datos_existe(url_bd_nueva)
@@ -231,9 +265,6 @@ def test_aprovisionamiento_bd_y_cli_instalador(
     assert fue_creada_segunda_vez is False
 
     # 3. Probar CLI del instalador: main(["--env", ..., "--inicializar-bd"]) y "--verificar-entorno"
-    url_bd_cli = (
-        f"postgresql+psycopg:///indumentaria_cli_setup?host={dir_socket}&port={puerto}&user=postgres"
-    )
     dir_datos = tmp_path / "ProgramData" / NOMBRE_CARPETA_DATOS
     dir_datos.mkdir(parents=True)
     archivo_env = dir_datos / ".env"
