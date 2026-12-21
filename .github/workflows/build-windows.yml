@@ -1,0 +1,113 @@
+name: Build Windows Installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      postgresql_url:
+        description: "URL del instalador oficial de PostgreSQL 16 (Windows x64)"
+        required: false
+        type: string
+        default: "https://get.enterprisedb.com/postgresql/postgresql-16.16-3-windows-x64.exe"
+      postgresql_sha256:
+        description: "SHA-256 esperado del instalador de PostgreSQL (opcional al cambiar URL)"
+        required: false
+        type: string
+        default: "48863133d9b7d0c12889126e0066bc24da69fb30a0ade6ace7258ca9b9777798"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+env:
+  DEFAULT_PG_URL: "https://get.enterprisedb.com/postgresql/postgresql-16.16-3-windows-x64.exe"
+  DEFAULT_PG_SHA256: "48863133d9b7d0c12889126e0066bc24da69fb30a0ade6ace7258ca9b9777798"
+
+jobs:
+  compilar-instalador-windows:
+    name: Compilar .exe e instalador (Windows x64)
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12 (x64)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: "x64"
+          cache: pip
+
+      - name: Asegurar Inno Setup 6
+        shell: pwsh
+        run: |
+          $isccPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $isccPath) -and -not (Get-Command "ISCC.exe" -ErrorAction SilentlyContinue)) {
+            Write-Host "==> Instalando Inno Setup 6 con Chocolatey..."
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) {
+              throw "Fallo la instalacion de Inno Setup 6 (codigo $LASTEXITCODE)."
+            }
+          }
+          if (Test-Path $isccPath) {
+            "C:\Program Files (x86)\Inno Setup 6" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Descargar instalador oficial de PostgreSQL 16 (EDB)
+        shell: pwsh
+        env:
+          INPUT_PG_URL: ${{ inputs.postgresql_url }}
+          INPUT_PG_SHA256: ${{ inputs.postgresql_sha256 }}
+        run: |
+          $url = if ($env:INPUT_PG_URL) { $env:INPUT_PG_URL.Trim() } else { $env:DEFAULT_PG_URL }
+          $shaEsperado = if ($env:INPUT_PG_SHA256) { $env:INPUT_PG_SHA256.Trim().ToLower() } elseif ($url -eq $env:DEFAULT_PG_URL) { $env:DEFAULT_PG_SHA256.ToLower() } else { "" }
+          $destino = "empaquetado\redist\postgresql-16-windows-x64.exe"
+
+          New-Item -ItemType Directory -Force -Path "empaquetado\redist" | Out-Null
+          Write-Host "==> Descargando PostgreSQL 16 desde: $url"
+          curl.exe -fSL --retry 3 --retry-delay 5 -o $destino $url
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $destino)) {
+            throw "No se pudo descargar el instalador de PostgreSQL desde '$url'."
+          }
+
+          $shaReal = (Get-FileHash -Path $destino -Algorithm SHA256).Hash.ToLower()
+          Write-Host "==> SHA-256 descargado: $shaReal"
+          if ($shaEsperado -and $shaReal -ne $shaEsperado) {
+            throw "El SHA-256 de PostgreSQL no coincide. Esperado: $shaEsperado | Obtenido: $shaReal"
+          }
+
+      - name: Construir ejecutable con PyInstaller
+        shell: pwsh
+        run: |
+          .\empaquetado\construir_exe.ps1 -PythonExe python
+
+      - name: Compilar instalador con Inno Setup
+        shell: pwsh
+        run: |
+          .\empaquetado\construir_instalador.ps1 -OmitirBuildExe
+
+      - name: Registrar resumen del instalador generado
+        shell: pwsh
+        run: |
+          $ruta = "dist\InstaladorSistemaIndumentaria.exe"
+          $archivo = Get-Item $ruta
+          $tamanoMb = [math]::Round($archivo.Length / 1MB, 2)
+          $sha = (Get-FileHash -Path $ruta -Algorithm SHA256).Hash.ToLower()
+          @(
+            '### Instalador Windows generado',
+            '- **Archivo:** `InstaladorSistemaIndumentaria.exe`',
+            "- **Tamaño:** ${tamanoMb} MB",
+            "- **SHA-256:** ``${sha}``",
+            '- **ARCA:** Modo homologación / prueba (sin certificados embebidos)'
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+
+      - name: Publicar instalador como artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: InstaladorSistemaIndumentaria-win64
+          path: dist/InstaladorSistemaIndumentaria.exe
+          if-no-files-found: error
+          retention-days: 30
