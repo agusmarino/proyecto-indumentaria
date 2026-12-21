@@ -269,7 +269,8 @@ def test_adaptador_crear_dispositivo_usb_escpos_y_protocolos(
         crear_dispositivo_usb_escpos(id_vendor=None, id_product=0x0E15)
 
     # Simular escpos.printer.Usb para verificar que se pasan los parametros USB correctamente
-    llamadas_usb: list[dict[str, int]] = []
+    llamadas_usb: list[dict[str, object]] = []
+    backend_falso = object()
 
     class UsbFalso:
         def __init__(
@@ -278,6 +279,7 @@ def test_adaptador_crear_dispositivo_usb_escpos_y_protocolos(
             idProduct: int,
             in_ep: int = 0x82,
             out_ep: int = 0x01,
+            usb_args: dict[str, object] | None = None,
         ) -> None:
             llamadas_usb.append(
                 {
@@ -285,6 +287,7 @@ def test_adaptador_crear_dispositivo_usb_escpos_y_protocolos(
                     "idProduct": idProduct,
                     "in_ep": in_ep,
                     "out_ep": out_ep,
+                    "usb_args": usb_args,
                 }
             )
 
@@ -300,6 +303,10 @@ def test_adaptador_crear_dispositivo_usb_escpos_y_protocolos(
     modulo_falso = types.ModuleType("escpos.printer")
     modulo_falso.Usb = UsbFalso
     monkeypatch.setitem(sys.modules, "escpos.printer", modulo_falso)
+    monkeypatch.setattr(
+        "logica.ventas.impresion._obtener_backend_usb_libusb1",
+        lambda: backend_falso,
+    )
 
     dispositivo = crear_dispositivo_usb_escpos(
         id_vendor=0x04B8,
@@ -314,8 +321,20 @@ def test_adaptador_crear_dispositivo_usb_escpos_y_protocolos(
             "idProduct": 0x0E15,
             "in_ep": 0x82,
             "out_ep": 0x01,
+            "usb_args": {"backend": backend_falso},
         }
     ]
+
+    # Mensaje claro cuando pyusb informa "No backend available"
+    class UsbSinBackend(UsbFalso):
+        def __init__(self, **_kwargs: object) -> None:
+            raise RuntimeError("No backend available")
+
+    modulo_sin_backend = types.ModuleType("escpos.printer")
+    modulo_sin_backend.Usb = UsbSinBackend
+    monkeypatch.setitem(sys.modules, "escpos.printer", modulo_sin_backend)
+    with pytest.raises(ErrorImpresionComprobante, match="libusb-1.0.dll"):
+        crear_dispositivo_usb_escpos(id_vendor=0x0483, id_product=0x5720)
 
 
 def test_configuracion_y_adaptador_impresora_red(

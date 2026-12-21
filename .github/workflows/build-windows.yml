@@ -83,6 +83,12 @@ jobs:
         shell: pwsh
         run: |
           .\empaquetado\construir_exe.ps1 -PythonExe python
+          $libusbDll = @(Get-ChildItem -Path "dist\SistemaIndumentaria" -Recurse -Filter "libusb-1.0.dll")
+          if ($libusbDll.Count -eq 0) {
+            throw "No se encontro libusb-1.0.dll dentro de dist\SistemaIndumentaria. Verifique la instalacion y empaquetado de libusb-package."
+          }
+          Write-Host "==> libusb-1.0.dll empaquetado en:"
+          $libusbDll | ForEach-Object { Write-Host "    $($_.FullName)" }
 
       - name: Compilar instalador con Inno Setup
         shell: pwsh

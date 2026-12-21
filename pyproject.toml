@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sistema-indumentaria"
-version = "0.1.0"
+version = "0.1.1"
 description = "Sistema de gestion para tienda minorista de indumentaria"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -17,6 +17,7 @@ dependencies = [
     "cryptography>=43.0",
     "python-escpos>=3.1",
     "pyusb>=1.2.1",
+    "libusb-package>=1.0.26.3",
     "tzdata>=2024.1",
 ]
 

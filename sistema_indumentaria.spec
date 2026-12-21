@@ -2,7 +2,11 @@
 """Especificacion de PyInstaller (--onedir) para SistemaIndumentaria.exe."""
 
 from pathlib import Path
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import (
+    collect_data_files,
+    collect_dynamic_libs,
+    collect_submodules,
+)
 
 RAIZ_PROYECTO = Path(SPECPATH).resolve()
 
@@ -12,6 +16,19 @@ datos_empaquetados = [
 ]
 datos_empaquetados += collect_data_files("tzdata")
 datos_empaquetados += collect_data_files("escpos")
+
+binarios_empaquetados = []
+try:
+    import libusb_package
+
+    datos_empaquetados += collect_data_files("libusb_package")
+    binarios_empaquetados += collect_dynamic_libs("libusb_package")
+    ruta_libusb = libusb_package.get_library_path()
+    if ruta_libusb is not None:
+        binarios_empaquetados.append((str(ruta_libusb), "libusb_package"))
+        binarios_empaquetados.append((str(ruta_libusb), "."))
+except Exception:
+    pass
 
 modulos_ocultos = [
     "psycopg",
@@ -31,6 +48,7 @@ modulos_ocultos = [
     "usb.core",
     "usb.backend.libusb1",
     "usb.backend.libusb0",
+    "libusb_package",
     "PySide6.QtCore",
     "PySide6.QtGui",
     "PySide6.QtWidgets",
@@ -53,7 +71,7 @@ modulos_excluidos = [
 a = Analysis(
     [str(RAIZ_PROYECTO / "main.py")],
     pathex=[str(RAIZ_PROYECTO)],
-    binaries=[],
+    binaries=binarios_empaquetados,
     datas=datos_empaquetados,
     hiddenimports=modulos_ocultos,
     hookspath=[],

@@ -516,6 +516,32 @@ def _cargar_clase_escpos(nombre_clase: str) -> Any:
         ) from exc
 
 
+def _obtener_backend_usb_libusb1() -> Any | None:
+    """Obtiene el backend libusb1 de pyusb usando libusb-package cuando esta disponible."""
+    try:
+        modulo_libusb1 = importlib.import_module("usb.backend.libusb1")
+    except Exception:
+        return None
+
+    try:
+        modulo_libusb_pkg = importlib.import_module("libusb_package")
+        backend = modulo_libusb1.get_backend(
+            find_library=modulo_libusb_pkg.find_library
+        )
+        if backend is not None:
+            return backend
+    except Exception:
+        logger.debug(
+            "libusb_package no disponible; intentando backend libusb1 del sistema.",
+            exc_info=True,
+        )
+
+    try:
+        return modulo_libusb1.get_backend()
+    except Exception:
+        return None
+
+
 def crear_dispositivo_usb_escpos(
     *,
     id_vendor: int | None,
@@ -530,18 +556,30 @@ def crear_dispositivo_usb_escpos(
         )
     clase_usb = _cargar_clase_escpos("Usb")
 
+    kwargs_usb: dict[str, Any] = {
+        "idVendor": id_vendor,
+        "idProduct": id_product,
+        "in_ep": in_ep,
+        "out_ep": out_ep,
+    }
+    backend_usb = _obtener_backend_usb_libusb1()
+    if backend_usb is not None:
+        kwargs_usb["usb_args"] = {"backend": backend_usb}
+
     try:
-        dispositivo: DispositivoEscpos = clase_usb(
-            idVendor=id_vendor,
-            idProduct=id_product,
-            in_ep=in_ep,
-            out_ep=out_ep,
-        )
+        dispositivo: DispositivoEscpos = clase_usb(**kwargs_usb)
         return dispositivo
     except Exception as exc:
+        detalle = str(exc)
+        if "no backend available" in detalle.lower():
+            detalle = (
+                f"{detalle}. Verifique que libusb-1.0.dll este incluido en la "
+                "instalacion (version v0.1.1+) y que la impresora tenga asignado "
+                "el driver WinUSB mediante Zadig."
+            )
         raise ErrorImpresionComprobante(
             f"No se pudo conectar con la impresora termica USB "
-            f"(vendor=0x{id_vendor:04x}, product=0x{id_product:04x}): {exc}"
+            f"(vendor=0x{id_vendor:04x}, product=0x{id_product:04x}): {detalle}"
         ) from exc
 
 
