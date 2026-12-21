@@ -217,12 +217,14 @@ begin
     Contenido.Add('# Nivel de registro (DEBUG, INFO, WARNING, ERROR, CRITICAL)');
     Contenido.Add('NIVEL_LOG=INFO');
     Contenido.Add('');
-    Contenido.Add('# Integracion con ARCA (entorno de homologacion)');
+    Contenido.Add('# Integracion con ARCA (entorno de homologacion / modo prueba)');
     Contenido.Add('ARCA_ENTORNO=homologacion');
+    Contenido.Add('ARCA_HABILITAR_PRODUCCION=false');
     Contenido.Add('ARCA_CUIT=');
     Contenido.Add('ARCA_PUNTO_VENTA=1');
     Contenido.Add('ARCA_RUTA_CERTIFICADO=certificados/arca_homologacion.crt');
     Contenido.Add('ARCA_RUTA_CLAVE_PRIVADA=certificados/arca_homologacion.key');
+    Contenido.Add('ARCA_MONTO_TOPE_SIN_IDENTIFICAR=');
     Contenido.Add('');
     Contenido.Add('# Datos del comercio para impresion de comprobantes');
     Contenido.Add('COMERCIO_NOMBRE=TIENDA DE INDUMENTARIA');
@@ -232,11 +234,14 @@ begin
     Contenido.Add('COMERCIO_CONDICION_IVA=IVA Responsable Inscripto');
     Contenido.Add('COMERCIO_LEYENDA_PIE=Gracias por su compra - Cambios con etiqueta y comprobante');
     Contenido.Add('');
-    Contenido.Add('# Impresora termica USB (ESC/POS, rollo 80 mm / 48 columnas)');
+    Contenido.Add('# Impresora termica ESC/POS (rollo 80 mm / 48 columnas; modo: "simulacion", "usb" o "red")');
+    Contenido.Add('IMPRESORA_MODO=usb');
     Contenido.Add('IMPRESORA_USB_ID_VENDOR=0x0483');
     Contenido.Add('IMPRESORA_USB_ID_PRODUCT=0x5720');
     Contenido.Add('IMPRESORA_USB_IN_EP=0x81');
     Contenido.Add('IMPRESORA_USB_OUT_EP=0x01');
+    Contenido.Add('IMPRESORA_RED_HOST=');
+    Contenido.Add('IMPRESORA_RED_PUERTO=9100');
     Contenido.Add('IMPRESORA_ANCHO_COLUMNAS=48');
 
     Contenido.SaveToFile(RutaEnv);

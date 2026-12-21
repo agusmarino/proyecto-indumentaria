@@ -513,6 +513,16 @@ class GestionVentas(Protocol):
         """Prueba la comunicacion con una impresora termica USB."""
         ...
 
+    def probar_impresora_red(
+        self,
+        *,
+        host: str,
+        port: int = 9100,
+        timeout: float = 5.0,
+    ) -> tuple[bool, str]:
+        """Prueba la comunicacion TCP/IP con una impresora termica de red."""
+        ...
+
 
 
 

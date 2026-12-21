@@ -37,6 +37,7 @@ services:
       URL_BD_LOCAL_PRUEBA: postgresql+psycopg://postgres:indumentaria_pg_local@db:5432/indumentaria_test_local
       URL_BD_NUBE_PRUEBA: postgresql+psycopg://postgres:indumentaria_pg_local@db:5432/indumentaria_test_nube
       NIVEL_LOG: INFO
+      INDUMENTARIA_DATOS_DIR: /root/.local/share/SistemaIndumentaria
       AUTO_MIGRAR: 1
       WEB_PORT: 8080
       VNC_PORT: 5900

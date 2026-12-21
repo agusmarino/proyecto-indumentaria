@@ -22,7 +22,12 @@ from acceso_datos import (
     ejecutar_migraciones,
     revertir_migraciones,
 )
-from configuracion import ModoBaseDatos, ZONA_HORARIA, cargar_configuracion
+from configuracion import (
+    ModoBaseDatos,
+    ModoImpresion,
+    ZONA_HORARIA,
+    cargar_configuracion,
+)
 from importacion import AnalizadorArchivosColeccion
 from integracion_arca import TipoComprobanteFiscal
 from logica.caja import MedioPago, ServicioCaja
@@ -46,7 +51,9 @@ from logica.ventas import (
     Impresion,
     ServicioVentas,
     TipoComprobanteVenta,
+    crear_dispositivo_red_escpos,
     crear_dispositivo_usb_escpos,
+    crear_proveedor_impresion_desde_configuracion,
 )
 from ui import (
     ContextoServiciosUI,
@@ -308,6 +315,98 @@ def test_adaptador_crear_dispositivo_usb_escpos_y_protocolos(
             "in_ep": 0x82,
             "out_ep": 0x01,
         }
+    ]
+
+
+def test_configuracion_y_adaptador_impresora_red(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Verifica la carga de impresora de red, el adaptador Network y la seleccion de modo."""
+    env_vacio = tmp_path / ".env.red"
+    env_vacio.write_text("", encoding="utf-8")
+
+    monkeypatch.setenv("MODO_BD", "local")
+    monkeypatch.setenv("URL_BD_LOCAL", "postgresql+psycopg://localhost/indumentaria")
+    monkeypatch.setenv("IMPRESORA_MODO", "red")
+    monkeypatch.setenv("IMPRESORA_RED_HOST", "192.168.1.55")
+    monkeypatch.setenv("IMPRESORA_RED_PUERTO", "9100")
+    monkeypatch.setenv("IMPRESORA_RED_TIMEOUT", "3.5")
+    monkeypatch.setenv("IMPRESORA_USB_ID_VENDOR", "0x04b8")
+    monkeypatch.setenv("IMPRESORA_USB_ID_PRODUCT", "0x0e15")
+
+    cfg_red = cargar_configuracion(ruta_env=env_vacio)
+    assert cfg_red.impresora_modo == ModoImpresion.RED
+    assert cfg_red.impresora_red_host == "192.168.1.55"
+    assert cfg_red.impresora_red_puerto == 9100
+    assert cfg_red.impresora_red_timeout == 3.5
+
+    proveedor_red = crear_proveedor_impresion_desde_configuracion(cfg_red)
+    assert isinstance(proveedor_red, ImpresoraTermicaEscpos)
+
+    # Si IMPRESORA_MODO es simulacion, aunque existan datos USB o red devuelve DobleImpresion
+    monkeypatch.setenv("IMPRESORA_MODO", "simulacion")
+    cfg_sim = cargar_configuracion(ruta_env=env_vacio)
+    assert cfg_sim.impresora_modo == ModoImpresion.SIMULACION
+    assert isinstance(
+        crear_proveedor_impresion_desde_configuracion(cfg_sim), DobleImpresion
+    )
+
+    # Validacion de errores en configuracion de red
+    monkeypatch.setenv("IMPRESORA_MODO", "invalido")
+    with pytest.raises(ValueError, match="IMPRESORA_MODO|Modo de impresion"):
+        cargar_configuracion(ruta_env=env_vacio)
+
+    monkeypatch.setenv("IMPRESORA_MODO", "red")
+    monkeypatch.setenv("IMPRESORA_RED_PUERTO", "70000")
+    with pytest.raises(ValueError, match="IMPRESORA_RED_PUERTO"):
+        cargar_configuracion(ruta_env=env_vacio)
+
+    monkeypatch.setenv("IMPRESORA_RED_PUERTO", "9100")
+
+    # Validacion de errores en crear_dispositivo_red_escpos
+    with pytest.raises(ErrorImpresionComprobante, match="IMPRESORA_RED_HOST"):
+        crear_dispositivo_red_escpos(host="")
+
+    with pytest.raises(ErrorImpresionComprobante, match="Puerto"):
+        crear_dispositivo_red_escpos(host="192.168.1.55", port=0)
+
+    # Simular escpos.printer.Network
+    llamadas_red: list[dict[str, object]] = []
+
+    class NetworkFalso:
+        def __init__(
+            self,
+            host: str = "",
+            port: int = 9100,
+            timeout: float = 60,
+        ) -> None:
+            llamadas_red.append({"host": host, "port": port, "timeout": timeout})
+
+        def open(self) -> None:
+            pass
+
+        def text(self, txt: str) -> None:
+            pass
+
+        def cut(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    modulo_falso = types.ModuleType("escpos.printer")
+    modulo_falso.Network = NetworkFalso  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "escpos.printer", modulo_falso)
+
+    dispositivo = crear_dispositivo_red_escpos(
+        host="192.168.1.55",
+        port=9100,
+        timeout=3.5,
+    )
+    assert isinstance(dispositivo, DispositivoEscpos)
+    assert llamadas_red == [
+        {"host": "192.168.1.55", "port": 9100, "timeout": 3.5}
     ]
 
 

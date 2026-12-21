@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from configuracion import (
     ENTORNO_ARCA_HOMOLOGACION,
+    ModoImpresion,
     cargar_configuracion,
     copiar_certificado_a_directorio_datos,
     guardar_valores_env,
@@ -177,43 +178,62 @@ class PantallaConfigurarARCA(QWidget):
 
         diseno_form.addWidget(grupo_datos)
 
-        # Grupo 2: Ticketera Térmica USB
-        grupo_impresora = QGroupBox("2. Conexión de Impresora Térmica USB (ESC/POS)", panel_izquierdo)
-        layout_impresora = QFormLayout(grupo_impresora)
-        layout_impresora.setContentsMargins(14, 14, 14, 14)
-        layout_impresora.setSpacing(10)
+        # Grupo 2: Ticketera Térmica (USB o Red)
+        grupo_impresora = QGroupBox("2. Conexión de Impresora Térmica (ESC/POS)", panel_izquierdo)
+        self.layout_impresora = QFormLayout(grupo_impresora)
+        self.layout_impresora.setContentsMargins(14, 14, 14, 14)
+        self.layout_impresora.setSpacing(10)
 
         self.combo_modo_impresion = QComboBox(grupo_impresora)
-        self.combo_modo_impresion.addItem("Simulación en memoria (Sin ticketera física)", "simulacion")
-        self.combo_modo_impresion.addItem("Impresora Térmica USB física (ESC/POS)", "usb")
+        self.combo_modo_impresion.addItem(
+            "Simulación en memoria (Sin ticketera física)",
+            ModoImpresion.SIMULACION.value,
+        )
+        self.combo_modo_impresion.addItem(
+            "Impresora Térmica USB física (ESC/POS)",
+            ModoImpresion.USB.value,
+        )
+        self.combo_modo_impresion.addItem(
+            "Impresora Térmica de Red / Ethernet / Wi-Fi (ESC/POS)",
+            ModoImpresion.RED.value,
+        )
         self.combo_modo_impresion.currentIndexChanged.connect(self._al_cambiar_modo_impresion)
-        layout_impresora.addRow("Modo de Impresión:", self.combo_modo_impresion)
+        self.layout_impresora.addRow("Modo de Impresión:", self.combo_modo_impresion)
 
         self.campo_usb_vendor = QLineEdit(grupo_impresora)
         self.campo_usb_vendor.setPlaceholderText("Ej: 0x04b8 (Epson) o 1208")
-        layout_impresora.addRow("ID Vendor (Fabricante):", self.campo_usb_vendor)
+        self.layout_impresora.addRow("ID Vendor (Fabricante):", self.campo_usb_vendor)
 
         self.campo_usb_product = QLineEdit(grupo_impresora)
         self.campo_usb_product.setPlaceholderText("Ej: 0x0e15 o 3605")
-        layout_impresora.addRow("ID Product (Modelo):", self.campo_usb_product)
+        self.layout_impresora.addRow("ID Product (Modelo):", self.campo_usb_product)
 
         self.campo_usb_in_ep = QLineEdit(grupo_impresora)
         self.campo_usb_in_ep.setPlaceholderText("0x82 (por defecto)")
         self.campo_usb_in_ep.setText("0x82")
-        layout_impresora.addRow("Endpoint IN (Lectura):", self.campo_usb_in_ep)
+        self.layout_impresora.addRow("Endpoint IN (Lectura):", self.campo_usb_in_ep)
 
         self.campo_usb_out_ep = QLineEdit(grupo_impresora)
         self.campo_usb_out_ep.setPlaceholderText("0x01 (por defecto)")
         self.campo_usb_out_ep.setText("0x01")
-        layout_impresora.addRow("Endpoint OUT (Escritura):", self.campo_usb_out_ep)
+        self.layout_impresora.addRow("Endpoint OUT (Escritura):", self.campo_usb_out_ep)
 
-        fila_prueba_usb = QHBoxLayout()
+        self.campo_red_host = QLineEdit(grupo_impresora)
+        self.campo_red_host.setPlaceholderText("Ej: 192.168.1.100 o ticketera.local")
+        self.layout_impresora.addRow("IP o Host de Impresora:", self.campo_red_host)
+
+        self.spin_red_puerto = QSpinBox(grupo_impresora)
+        self.spin_red_puerto.setRange(1, 65535)
+        self.spin_red_puerto.setValue(9100)
+        self.layout_impresora.addRow("Puerto TCP (ESC/POS):", self.spin_red_puerto)
+
+        fila_prueba_impresora = QHBoxLayout()
         self.boton_probar_ticketera = QPushButton("🧪 Probar conexión con ticketera", grupo_impresora)
         estilizar_boton(self.boton_probar_ticketera, "secundario")
         self.boton_probar_ticketera.clicked.connect(self._disparar_prueba_ticketera)
-        fila_prueba_usb.addWidget(self.boton_probar_ticketera)
-        fila_prueba_usb.addStretch(1)
-        layout_impresora.addRow("", fila_prueba_usb)
+        fila_prueba_impresora.addWidget(self.boton_probar_ticketera)
+        fila_prueba_impresora.addStretch(1)
+        self.layout_impresora.addRow("", fila_prueba_impresora)
 
         diseno_form.addWidget(grupo_impresora)
 
@@ -266,14 +286,38 @@ class PantallaConfigurarARCA(QWidget):
         diseno.addWidget(panel_derecho, stretch=2)
         return contenedor
 
+    def _modo_impresion_actual(self) -> str:
+        """Devuelve el identificador del modo de impresion seleccionado en el combo."""
+        return str(
+            self.combo_modo_impresion.currentData() or ModoImpresion.SIMULACION.value
+        )
+
     def _al_cambiar_modo_impresion(self, index: int) -> None:
-        """Habilita o deshabilita los campos de configuracion de ticketera USB segun el modo."""
-        es_usb = (index == 1)
-        self.campo_usb_vendor.setEnabled(es_usb)
-        self.campo_usb_product.setEnabled(es_usb)
-        self.campo_usb_in_ep.setEnabled(es_usb)
-        self.campo_usb_out_ep.setEnabled(es_usb)
-        self.boton_probar_ticketera.setEnabled(es_usb)
+        """Muestra y habilita los campos de configuracion de ticketera USB o de red segun el modo."""
+        modo = str(
+            self.combo_modo_impresion.itemData(index)
+            or ModoImpresion.SIMULACION.value
+        )
+        es_usb = modo == ModoImpresion.USB.value
+        es_red = modo == ModoImpresion.RED.value
+
+        for campo_usb in (
+            self.campo_usb_vendor,
+            self.campo_usb_product,
+            self.campo_usb_in_ep,
+            self.campo_usb_out_ep,
+        ):
+            campo_usb.setEnabled(es_usb)
+            self.layout_impresora.setRowVisible(campo_usb, es_usb)
+
+        for campo_red in (
+            self.campo_red_host,
+            self.spin_red_puerto,
+        ):
+            campo_red.setEnabled(es_red)
+            self.layout_impresora.setRowVisible(campo_red, es_red)
+
+        self.boton_probar_ticketera.setEnabled(es_usb or es_red)
 
     def _preparar_parametros_usb(self) -> tuple[int, int, int, int] | None:
         vendor_raw = self.campo_usb_vendor.text().strip()
@@ -303,6 +347,58 @@ class PantallaConfigurarARCA(QWidget):
             out_ep = 0x01
         return id_vendor, id_product, in_ep, out_ep
 
+    def _preparar_parametros_red(self) -> tuple[str, int] | None:
+        host = self.campo_red_host.text().strip()
+        if not host:
+            msg = "Debe indicar la dirección IP o host para probar la ticketera de red."
+            mostrar_mensaje_estado(self.etiqueta_estado_negocio, msg, es_error=True)
+            self.etiqueta_estado_negocio.setVisible(True)
+            return None
+        return host, self.spin_red_puerto.value()
+
+    def _construir_prueba_ticketera(
+        self,
+    ) -> tuple[str, object] | None:
+        """Valida parametros segun el modo y devuelve (mensaje_progreso, callable_prueba)."""
+        modo = self._modo_impresion_actual()
+        if modo == ModoImpresion.USB.value:
+            params_usb = self._preparar_parametros_usb()
+            if params_usb is None:
+                return None
+            id_vendor, id_product, in_ep, out_ep = params_usb
+            return (
+                "Probando conexión USB con la ticketera...",
+                lambda: self._contexto.gestion_ventas.probar_impresora_usb(
+                    id_vendor=id_vendor,
+                    id_product=id_product,
+                    in_ep=in_ep,
+                    out_ep=out_ep,
+                ),
+            )
+        if modo == ModoImpresion.RED.value:
+            params_red = self._preparar_parametros_red()
+            if params_red is None:
+                return None
+            host, puerto = params_red
+            timeout = (
+                self._contexto.configuracion.impresora_red_timeout
+                if self._contexto.configuracion is not None
+                else 5.0
+            )
+            return (
+                f"Probando conexión de red con la ticketera ({host}:{puerto})...",
+                lambda: self._contexto.gestion_ventas.probar_impresora_red(
+                    host=host,
+                    port=puerto,
+                    timeout=timeout,
+                ),
+            )
+
+        msg = "Seleccione modo USB o Red para probar la conexión con la ticketera."
+        mostrar_mensaje_estado(self.etiqueta_estado_negocio, msg, es_error=True)
+        self.etiqueta_estado_negocio.setVisible(True)
+        return None
+
     def _aplicar_resultado_prueba_ticketera(
         self, exito: bool, mensaje: str
     ) -> tuple[bool, str]:
@@ -313,47 +409,36 @@ class PantallaConfigurarARCA(QWidget):
         return exito, mensaje
 
     def _disparar_prueba_ticketera(self) -> None:
-        params = self._preparar_parametros_usb()
-        if params is None:
+        preparado = self._construir_prueba_ticketera()
+        if preparado is None:
             return
-        id_vendor, id_product, in_ep, out_ep = params
+        mensaje_progreso, tarea_prueba = preparado
         ejecucion_sincrona = (
             None
             if self.ejecucion_asincrona is None
             else not self.ejecucion_asincrona
         )
         ejecutar_en_segundo_plano(
-            lambda: self._contexto.gestion_ventas.probar_impresora_usb(
-                id_vendor=id_vendor,
-                id_product=id_product,
-                in_ep=in_ep,
-                out_ep=out_ep,
-            ),
+            tarea_prueba,  # type: ignore[arg-type]
             al_exito=lambda res: self._aplicar_resultado_prueba_ticketera(
                 res[0], res[1]
             ),
             al_error=lambda exc: self._aplicar_resultado_prueba_ticketera(
-                False, f"Fallo al conectar con la impresora USB: {exc}"
+                False, f"Fallo al conectar con la impresora: {exc}"
             ),
             controles_a_deshabilitar=(self.boton_probar_ticketera,),
-            mensaje_progreso="Probando conexión USB con la ticketera...",
+            mensaje_progreso=mensaje_progreso,
             etiqueta_estado=self.etiqueta_estado_negocio,
             ejecucion_sincrona=ejecucion_sincrona,
         )
 
     def ejecutar_prueba_ticketera(self) -> tuple[bool, str]:
-        """Prueba la conexión USB con la ticketera térmica especificada."""
-        params = self._preparar_parametros_usb()
-        if params is None:
+        """Prueba la conexión USB o de red con la ticketera térmica especificada."""
+        preparado = self._construir_prueba_ticketera()
+        if preparado is None:
             return False, self.etiqueta_estado_negocio.text()
-        id_vendor, id_product, in_ep, out_ep = params
-
-        exito, mensaje = self._contexto.gestion_ventas.probar_impresora_usb(
-            id_vendor=id_vendor,
-            id_product=id_product,
-            in_ep=in_ep,
-            out_ep=out_ep,
-        )
+        _, tarea_prueba = preparado
+        exito, mensaje = tarea_prueba()  # type: ignore[operator]
         return self._aplicar_resultado_prueba_ticketera(exito, mensaje)
 
     def _crear_pestana_arca(self) -> QWidget:
@@ -512,9 +597,11 @@ class PantallaConfigurarARCA(QWidget):
         self.campo_leyenda_pie.setText(cfg.comercio_leyenda_pie)
         self.spin_ancho_columnas.setValue(cfg.impresora_ancho_columnas or 48)
 
-        # Conexión de ticketera USB
+        # Conexión de ticketera (Simulación, USB o Red)
+        idx_modo = self.combo_modo_impresion.findData(cfg.impresora_modo.value)
+        self.combo_modo_impresion.setCurrentIndex(idx_modo if idx_modo >= 0 else 0)
+
         if cfg.impresora_usb_id_vendor is not None and cfg.impresora_usb_id_product is not None:
-            self.combo_modo_impresion.setCurrentIndex(1)
             self.campo_usb_vendor.setText(f"0x{cfg.impresora_usb_id_vendor:04x}")
             self.campo_usb_product.setText(f"0x{cfg.impresora_usb_id_product:04x}")
             self.campo_usb_in_ep.setText(
@@ -524,11 +611,13 @@ class PantallaConfigurarARCA(QWidget):
                 f"0x{cfg.impresora_usb_out_ep:02x}" if cfg.impresora_usb_out_ep else "0x01"
             )
         else:
-            self.combo_modo_impresion.setCurrentIndex(0)
             self.campo_usb_vendor.clear()
             self.campo_usb_product.clear()
             self.campo_usb_in_ep.setText("0x82")
             self.campo_usb_out_ep.setText("0x01")
+
+        self.campo_red_host.setText(cfg.impresora_red_host or "")
+        self.spin_red_puerto.setValue(cfg.impresora_red_puerto or 9100)
         self._al_cambiar_modo_impresion(self.combo_modo_impresion.currentIndex())
 
         # Pestaña Facturación ARCA
@@ -695,8 +784,99 @@ class PantallaConfigurarARCA(QWidget):
         )
         return self._aplicar_resultado_prueba_arca(exito, mensaje)
 
+    def _recopilar_valores_comercio(self, *, cuit_respaldo: str = "") -> dict[str, str]:
+        """Construye el diccionario de variables .env para los datos comerciales del ticket."""
+        nombre_fantasia = self.campo_nombre_fantasia.text().strip() or "TIENDA DE INDUMENTARIA"
+        razon_social = self.campo_razon_social.text().strip() or "Tienda de Indumentaria S.R.L."
+        cuit_raw = self.campo_cuit_comercio.text().strip()
+        domicilio = self.campo_domicilio.text().strip() or "Local Comercial"
+        condicion_iva = self.combo_condicion_iva.currentText()
+        leyenda_pie = (
+            self.campo_leyenda_pie.text().strip()
+            or "Gracias por su compra - Cambios con etiqueta y comprobante"
+        )
+
+        cuit_limpio = "".join(c for c in cuit_raw if c.isdigit())
+        cuit_formateado = (
+            f"{cuit_limpio[:2]}-{cuit_limpio[2:10]}-{cuit_limpio[10:]}"
+            if len(cuit_limpio) == 11
+            else (cuit_raw or cuit_respaldo or "30-00000000-0")
+        )
+
+        return {
+            "COMERCIO_NOMBRE": nombre_fantasia,
+            "COMERCIO_RAZON_SOCIAL": razon_social,
+            "COMERCIO_CUIT": cuit_formateado,
+            "COMERCIO_DOMICILIO": domicilio,
+            "COMERCIO_CONDICION_IVA": condicion_iva,
+            "COMERCIO_LEYENDA_PIE": leyenda_pie,
+        }
+
+    def _recopilar_valores_impresora(
+        self,
+        *,
+        exigir_campos_activos: bool,
+        etiqueta_destino: QLabel,
+    ) -> dict[str, str] | None:
+        """Valida y serializa a variables .env la configuracion de la impresora (Simulacion, USB o Red)."""
+        modo = self._modo_impresion_actual()
+        valores: dict[str, str] = {
+            "IMPRESORA_MODO": modo,
+            "IMPRESORA_ANCHO_COLUMNAS": str(self.spin_ancho_columnas.value()),
+        }
+
+        if modo == ModoImpresion.USB.value:
+            vendor_raw = self.campo_usb_vendor.text().strip()
+            product_raw = self.campo_usb_product.text().strip()
+            in_ep_raw = self.campo_usb_in_ep.text().strip() or "0x82"
+            out_ep_raw = self.campo_usb_out_ep.text().strip() or "0x01"
+
+            if not vendor_raw or not product_raw:
+                if exigir_campos_activos:
+                    self.ultimo_error = (
+                        "En modo Impresora USB debe ingresar el ID Vendor y el ID Product."
+                    )
+                    mostrar_mensaje_estado(etiqueta_destino, self.ultimo_error, es_error=True)
+                    etiqueta_destino.setVisible(True)
+                    return None
+                return valores
+
+            try:
+                id_v = int(vendor_raw, 0)
+                id_p = int(product_raw, 0)
+                int(in_ep_raw, 0)
+                int(out_ep_raw, 0)
+            except ValueError as exc:
+                self.ultimo_error = (
+                    f"Valores de conexión USB inválidos: {exc}. Use formato 0x... o decimal."
+                )
+                mostrar_mensaje_estado(etiqueta_destino, self.ultimo_error, es_error=True)
+                etiqueta_destino.setVisible(True)
+                return None
+
+            valores["IMPRESORA_USB_ID_VENDOR"] = f"0x{id_v:04x}"
+            valores["IMPRESORA_USB_ID_PRODUCT"] = f"0x{id_p:04x}"
+            valores["IMPRESORA_USB_IN_EP"] = in_ep_raw
+            valores["IMPRESORA_USB_OUT_EP"] = out_ep_raw
+        elif modo == ModoImpresion.RED.value:
+            host = self.campo_red_host.text().strip()
+            if not host:
+                if exigir_campos_activos:
+                    self.ultimo_error = (
+                        "En modo Impresora de Red debe ingresar la dirección IP o host."
+                    )
+                    mostrar_mensaje_estado(etiqueta_destino, self.ultimo_error, es_error=True)
+                    etiqueta_destino.setVisible(True)
+                    return None
+                return valores
+
+            valores["IMPRESORA_RED_HOST"] = host
+            valores["IMPRESORA_RED_PUERTO"] = str(self.spin_red_puerto.value())
+
+        return valores
+
     def ejecutar_guardado_datos_negocio(self) -> bool:
-        """Guarda exclusivamente los datos comerciales para la impresión de tickets."""
+        """Guarda exclusivamente los datos comerciales y la configuracion de impresora para tickets."""
         self.ultimo_error = ""
         self.ultimo_mensaje = ""
 
@@ -710,66 +890,16 @@ class PantallaConfigurarARCA(QWidget):
             self.etiqueta_estado_negocio.setVisible(True)
             return False
 
-        nombre_fantasia = self.campo_nombre_fantasia.text().strip() or "TIENDA DE INDUMENTARIA"
-        razon_social = self.campo_razon_social.text().strip() or "Tienda de Indumentaria S.R.L."
-        cuit_raw = self.campo_cuit_comercio.text().strip()
-        domicilio = self.campo_domicilio.text().strip() or "Local Comercial"
-        condicion_iva = self.combo_condicion_iva.currentText()
-        leyenda_pie = (
-            self.campo_leyenda_pie.text().strip()
-            or "Gracias por su compra - Cambios con etiqueta y comprobante"
+        valores_impresora = self._recopilar_valores_impresora(
+            exigir_campos_activos=True,
+            etiqueta_destino=self.etiqueta_estado_negocio,
         )
-        ancho_columnas = self.spin_ancho_columnas.value()
-
-        cuit_limpio = "".join(c for c in cuit_raw if c.isdigit())
-        cuit_formateado = (
-            f"{cuit_limpio[:2]}-{cuit_limpio[2:10]}-{cuit_limpio[10:]}"
-            if len(cuit_limpio) == 11
-            else (cuit_raw or "30-00000000-0")
-        )
-
-        # Validar y procesar datos de impresora USB
-        es_modo_usb = (self.combo_modo_impresion.currentIndex() == 1)
-        vendor_raw = self.campo_usb_vendor.text().strip()
-        product_raw = self.campo_usb_product.text().strip()
-        in_ep_raw = self.campo_usb_in_ep.text().strip() or "0x82"
-        out_ep_raw = self.campo_usb_out_ep.text().strip() or "0x01"
-
-        if es_modo_usb:
-            if not vendor_raw or not product_raw:
-                self.ultimo_error = "En modo Impresora USB debe ingresar el ID Vendor y el ID Product."
-                mostrar_mensaje_estado(self.etiqueta_estado_negocio, self.ultimo_error, es_error=True)
-                self.etiqueta_estado_negocio.setVisible(True)
-                return False
-            try:
-                id_v = int(vendor_raw, 0)
-                id_p = int(product_raw, 0)
-                int(in_ep_raw, 0)
-                int(out_ep_raw, 0)
-            except ValueError as exc:
-                self.ultimo_error = f"Valores de conexión USB inválidos: {exc}. Use formato 0x... o decimal."
-                mostrar_mensaje_estado(self.etiqueta_estado_negocio, self.ultimo_error, es_error=True)
-                self.etiqueta_estado_negocio.setVisible(True)
-                return False
-
-            vendor_val = f"0x{id_v:04x}"
-            product_val = f"0x{id_p:04x}"
-        else:
-            vendor_val = ""
-            product_val = ""
+        if valores_impresora is None:
+            return False
 
         nuevos_valores: dict[str, str] = {
-            "COMERCIO_NOMBRE": nombre_fantasia,
-            "COMERCIO_RAZON_SOCIAL": razon_social,
-            "COMERCIO_CUIT": cuit_formateado,
-            "COMERCIO_DOMICILIO": domicilio,
-            "COMERCIO_CONDICION_IVA": condicion_iva,
-            "COMERCIO_LEYENDA_PIE": leyenda_pie,
-            "IMPRESORA_ANCHO_COLUMNAS": str(ancho_columnas),
-            "IMPRESORA_USB_ID_VENDOR": vendor_val,
-            "IMPRESORA_USB_ID_PRODUCT": product_val,
-            "IMPRESORA_USB_IN_EP": in_ep_raw if es_modo_usb else "0x82",
-            "IMPRESORA_USB_OUT_EP": out_ep_raw if es_modo_usb else "0x01",
+            **self._recopilar_valores_comercio(),
+            **valores_impresora,
         }
 
         try:
@@ -882,24 +1012,14 @@ class PantallaConfigurarARCA(QWidget):
                 self.etiqueta_estado.setVisible(True)
                 return False
 
-        razon_social = self.campo_razon_social.text().strip() or "Tienda de Indumentaria S.R.L."
-        nombre_fantasia = self.campo_nombre_fantasia.text().strip() or "TIENDA DE INDUMENTARIA"
-        cuit_comercio_raw = self.campo_cuit_comercio.text().strip()
-        domicilio = self.campo_domicilio.text().strip() or "Local Comercial"
-        condicion_iva = self.combo_condicion_iva.currentText()
-        leyenda_pie = (
-            self.campo_leyenda_pie.text().strip()
-            or "Gracias por su compra - Cambios con etiqueta y comprobante"
-        )
-        ancho_columnas = self.spin_ancho_columnas.value()
         entorno = self.combo_entorno.currentData() or ENTORNO_ARCA_HOMOLOGACION
-
-        cuit_comercio_limpio = "".join(c for c in cuit_comercio_raw if c.isdigit())
-        cuit_comercio_formateado = (
-            f"{cuit_comercio_limpio[:2]}-{cuit_comercio_limpio[2:10]}-{cuit_comercio_limpio[10:]}"
-            if len(cuit_comercio_limpio) == 11
-            else (cuit_comercio_raw or f"{cuit_limpio[:2]}-{cuit_limpio[2:10]}-{cuit_limpio[10:]}")
+        cuit_arca_formateado = f"{cuit_limpio[:2]}-{cuit_limpio[2:10]}-{cuit_limpio[10:]}"
+        valores_impresora = self._recopilar_valores_impresora(
+            exigir_campos_activos=False,
+            etiqueta_destino=self.etiqueta_estado,
         )
+        if valores_impresora is None:
+            return False
 
         nuevos_valores: dict[str, str] = {
             "ARCA_CUIT": cuit_limpio,
@@ -908,23 +1028,9 @@ class PantallaConfigurarARCA(QWidget):
             "ARCA_RUTA_CERTIFICADO": destino_cert_str,
             "ARCA_RUTA_CLAVE_PRIVADA": destino_key_str,
             "ARCA_MONTO_TOPE_SIN_IDENTIFICAR": tope_str,
-            "COMERCIO_RAZON_SOCIAL": razon_social,
-            "COMERCIO_NOMBRE": nombre_fantasia,
-            "COMERCIO_DOMICILIO": domicilio,
-            "COMERCIO_CONDICION_IVA": condicion_iva,
-            "COMERCIO_LEYENDA_PIE": leyenda_pie,
-            "COMERCIO_CUIT": cuit_comercio_formateado,
-            "IMPRESORA_ANCHO_COLUMNAS": str(ancho_columnas),
+            **self._recopilar_valores_comercio(cuit_respaldo=cuit_arca_formateado),
+            **valores_impresora,
         }
-
-        if self.combo_modo_impresion.currentIndex() == 1:
-            v_raw = self.campo_usb_vendor.text().strip()
-            p_raw = self.campo_usb_product.text().strip()
-            if v_raw and p_raw:
-                nuevos_valores["IMPRESORA_USB_ID_VENDOR"] = v_raw
-                nuevos_valores["IMPRESORA_USB_ID_PRODUCT"] = p_raw
-                nuevos_valores["IMPRESORA_USB_IN_EP"] = self.campo_usb_in_ep.text().strip() or "0x82"
-                nuevos_valores["IMPRESORA_USB_OUT_EP"] = self.campo_usb_out_ep.text().strip() or "0x01"
 
         try:
             ruta_env_guardada = guardar_valores_env(

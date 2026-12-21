@@ -29,6 +29,14 @@ class ModoBaseDatos(StrEnum):
     NUBE = "nube"
 
 
+class ModoImpresion(StrEnum):
+    """Modos posibles de transporte para la impresora termica."""
+
+    SIMULACION = "simulacion"
+    USB = "usb"
+    RED = "red"
+
+
 @dataclass(frozen=True)
 class Configuracion:
     """Parametros de configuracion del sistema."""
@@ -54,10 +62,14 @@ class Configuracion:
     comercio_leyenda_pie: str = (
         "Gracias por su compra - Cambios con etiqueta y comprobante"
     )
+    impresora_modo: ModoImpresion = ModoImpresion.SIMULACION
     impresora_usb_id_vendor: int | None = None
     impresora_usb_id_product: int | None = None
     impresora_usb_in_ep: int = 0x82
     impresora_usb_out_ep: int = 0x01
+    impresora_red_host: str | None = None
+    impresora_red_puerto: int = 9100
+    impresora_red_timeout: float = 5.0
     impresora_ancho_columnas: int = 48
 
 
@@ -362,6 +374,56 @@ def cargar_configuracion(
                 "El valor de IMPRESORA_ANCHO_COLUMNAS debe ser al menos 24."
             )
 
+    red_host_raw = os.getenv("IMPRESORA_RED_HOST", "").strip()
+    impresora_red_host = red_host_raw if red_host_raw else None
+
+    red_puerto_raw = os.getenv("IMPRESORA_RED_PUERTO", "").strip()
+    impresora_red_puerto = 9100
+    if red_puerto_raw:
+        try:
+            impresora_red_puerto = int(red_puerto_raw)
+        except ValueError as exc:
+            raise ValueError(
+                f"El valor de IMPRESORA_RED_PUERTO no es un entero valido: '{red_puerto_raw}'."
+            ) from exc
+        if not 1 <= impresora_red_puerto <= 65535:
+            raise ValueError(
+                "El valor de IMPRESORA_RED_PUERTO debe estar entre 1 y 65535."
+            )
+
+    red_timeout_raw = os.getenv("IMPRESORA_RED_TIMEOUT", "").strip()
+    impresora_red_timeout = 5.0
+    if red_timeout_raw:
+        try:
+            impresora_red_timeout = float(red_timeout_raw)
+        except ValueError as exc:
+            raise ValueError(
+                f"El valor de IMPRESORA_RED_TIMEOUT no es un numero valido: '{red_timeout_raw}'."
+            ) from exc
+        if impresora_red_timeout <= 0:
+            raise ValueError(
+                "El valor de IMPRESORA_RED_TIMEOUT debe ser mayor a 0."
+            )
+
+    modo_impresion_raw = os.getenv("IMPRESORA_MODO", "").strip().lower()
+    if modo_impresion_raw:
+        try:
+            impresora_modo = ModoImpresion(modo_impresion_raw)
+        except ValueError as exc:
+            raise ValueError(
+                f"Modo de impresion invalido: '{modo_impresion_raw}'. "
+                f"Valores permitidos: {[m.value for m in ModoImpresion]}"
+            ) from exc
+    elif impresora_red_host is not None:
+        impresora_modo = ModoImpresion.RED
+    elif (
+        impresora_usb_id_vendor is not None
+        and impresora_usb_id_product is not None
+    ):
+        impresora_modo = ModoImpresion.USB
+    else:
+        impresora_modo = ModoImpresion.SIMULACION
+
     return Configuracion(
         modo_bd=modo_bd,
         url_bd_local=url_bd_local,
@@ -382,9 +444,13 @@ def cargar_configuracion(
         comercio_domicilio=comercio_domicilio,
         comercio_condicion_iva=comercio_condicion_iva,
         comercio_leyenda_pie=comercio_leyenda_pie,
+        impresora_modo=impresora_modo,
         impresora_usb_id_vendor=impresora_usb_id_vendor,
         impresora_usb_id_product=impresora_usb_id_product,
         impresora_usb_in_ep=impresora_usb_in_ep,
         impresora_usb_out_ep=impresora_usb_out_ep,
+        impresora_red_host=impresora_red_host,
+        impresora_red_puerto=impresora_red_puerto,
+        impresora_red_timeout=impresora_red_timeout,
         impresora_ancho_columnas=impresora_ancho_columnas,
     )

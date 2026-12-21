@@ -34,12 +34,12 @@ foreach ($Ruta in @($RutaEnv, $RutaLogs, $RutaCertificados)) {
 }
 
 Write-Host "==> 3. Verificando servicio de PostgreSQL local..." -ForegroundColor Cyan
-$ServiciosPG = Get-Service -Name "postgresql*" -ErrorAction SilentlyContinue
-if ($null -eq $ServiciosPG -or $ServiciosPG.Count -eq 0) {
+$ServiciosPG = @(Get-Service -Name "postgresql*" -ErrorAction SilentlyContinue)
+if ($ServiciosPG.Count -eq 0) {
     throw "No se encontro ningun servicio de PostgreSQL instalado en Windows."
 }
-$ServicioActivo = $ServiciosPG | Where-Object { $_.Status -eq "Running" }
-if ($null -eq $ServicioActivo) {
+$ServicioActivo = @($ServiciosPG | Where-Object { $_.Status -eq "Running" })
+if ($ServicioActivo.Count -eq 0) {
     throw "El servicio de PostgreSQL esta instalado pero no se encuentra en estado 'Running'."
 }
 Write-Host "    Servicio activo: $($ServicioActivo[0].Name) ($($ServicioActivo[0].Status))" -ForegroundColor Green

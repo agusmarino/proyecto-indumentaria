@@ -322,6 +322,7 @@ def test_archivos_empaquetado_e_instalador_presentes_y_validos() -> None:
     ruta_ps1_exe = RAIZ_PROYECTO / "empaquetado" / "construir_exe.ps1"
     ruta_ps1_inst = RAIZ_PROYECTO / "empaquetado" / "construir_instalador.ps1"
     ruta_ps1_verif = RAIZ_PROYECTO / "empaquetado" / "verificar_instalacion_win10.ps1"
+    ruta_ps1_driver = RAIZ_PROYECTO / "empaquetado" / "instalar_driver_impresora.ps1"
 
     for archivo in (
         ruta_spec,
@@ -329,6 +330,7 @@ def test_archivos_empaquetado_e_instalador_presentes_y_validos() -> None:
         ruta_ps1_exe,
         ruta_ps1_inst,
         ruta_ps1_verif,
+        ruta_ps1_driver,
     ):
         assert archivo.is_file(), f"Debe existir el archivo {archivo}"
 
@@ -343,4 +345,14 @@ def test_archivos_empaquetado_e_instalador_presentes_y_validos() -> None:
     assert "--mode unattended" in contenido_iss
     assert "--inicializar-bd" in contenido_iss
     assert "MODO_BD=local" in contenido_iss
+    assert "ARCA_HABILITAR_PRODUCCION=false" in contenido_iss
+    assert "IMPRESORA_MODO=usb" in contenido_iss
+    assert "IMPRESORA_RED_HOST=" in contenido_iss
+    assert "IMPRESORA_RED_PUERTO=9100" in contenido_iss
     assert "{commonappdata}" in contenido_iss
+
+    contenido_driver = ruta_ps1_driver.read_text(encoding="utf-8")
+    assert "(Join-Path $PSScriptRoot" in contenido_driver
+    assert "IMPRESORA_MODO" in contenido_driver
+    assert "IMPRESORA_ANCHO_COLUMNAS" in contenido_driver
+    assert "if ($Silencioso)" in contenido_driver

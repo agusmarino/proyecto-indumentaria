@@ -1,6 +1,6 @@
 """Clase base compartida para ServicioVentas y sus mixins internos."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 import logging
@@ -185,6 +185,38 @@ class _BaseServicioVentas:
         )
         return generar_vista_previa_ticket(datos_comercio)
 
+    def _probar_dispositivo_escpos(
+        self,
+        fabrica_dispositivo: Callable[[], object],
+        *,
+        mensaje_exito: str,
+        prefijo_error: str,
+    ) -> tuple[bool, str]:
+        """Ejecuta una prueba de apertura y cierre de conexion contra un transporte ESC/POS."""
+        from logica.ventas.impresion import ErrorImpresionComprobante
+
+        dispositivo = None
+        try:
+            dispositivo = fabrica_dispositivo()
+            abrir = getattr(dispositivo, "open", None)
+            if callable(abrir):
+                abrir()
+            return True, mensaje_exito
+        except ErrorImpresionComprobante as exc:
+            return False, str(exc)
+        except Exception as exc:
+            return False, f"{prefijo_error}: {exc}"
+        finally:
+            cerrar = getattr(dispositivo, "close", None)
+            if callable(cerrar):
+                try:
+                    cerrar()
+                except Exception:
+                    logger.debug(
+                        "Error menor al cerrar el dispositivo durante la prueba de conexion.",
+                        exc_info=True,
+                    )
+
     def probar_impresora_usb(
         self,
         *,
@@ -194,28 +226,45 @@ class _BaseServicioVentas:
         out_ep: int = 0x01,
     ) -> tuple[bool, str]:
         """Prueba la conexion fisica USB con la ticketera termica."""
-        from logica.ventas.impresion import (
-            ErrorImpresionComprobante,
-            crear_dispositivo_usb_escpos,
-        )
+        from logica.ventas.impresion import crear_dispositivo_usb_escpos
 
-        try:
-            dispositivo = crear_dispositivo_usb_escpos(
+        return self._probar_dispositivo_escpos(
+            lambda: crear_dispositivo_usb_escpos(
                 id_vendor=id_vendor,
                 id_product=id_product,
                 in_ep=in_ep,
                 out_ep=out_ep,
-            )
-            if hasattr(dispositivo, "close"):
-                dispositivo.close()
-            return True, (
+            ),
+            mensaje_exito=(
                 f"Impresora térmica USB conectada correctamente "
                 f"(Vendor: 0x{id_vendor:04x}, Product: 0x{id_product:04x})."
-            )
-        except ErrorImpresionComprobante as exc:
-            return False, str(exc)
-        except Exception as exc:
-            return False, f"Fallo al conectar con la impresora USB: {exc}"
+            ),
+            prefijo_error="Fallo al conectar con la impresora USB",
+        )
+
+    def probar_impresora_red(
+        self,
+        *,
+        host: str,
+        port: int = 9100,
+        timeout: float = 5.0,
+    ) -> tuple[bool, str]:
+        """Prueba la conexion TCP/IP con una ticketera termica de red."""
+        from logica.ventas.impresion import crear_dispositivo_red_escpos
+
+        host_limpio = host.strip()
+        return self._probar_dispositivo_escpos(
+            lambda: crear_dispositivo_red_escpos(
+                host=host_limpio,
+                port=port,
+                timeout=timeout,
+            ),
+            mensaje_exito=(
+                f"Impresora térmica de red conectada correctamente "
+                f"({host_limpio}:{port})."
+            ),
+            prefijo_error="Fallo al conectar con la impresora de red",
+        )
 
     def emitir_nota_credito_fiscal(
         self,

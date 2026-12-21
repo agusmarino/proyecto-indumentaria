@@ -1,4 +1,4 @@
-"""Implementacion de la interfaz Impresion para impresora termica USB (ESC/POS 80 mm) y doble de prueba."""
+"""Implementacion de la interfaz Impresion para impresora termica USB o de red (ESC/POS 80 mm) y doble de prueba."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -6,10 +6,10 @@ from datetime import date, datetime
 from decimal import Decimal
 import importlib
 import logging
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
 
-from configuracion import Configuracion, ZONA_HORARIA
+from configuracion import Configuracion, ModoImpresion, ZONA_HORARIA
 from integracion_arca.modelos import TipoComprobanteFiscal
 from logica.caja.modelos import MedioPago
 from logica.ventas.errores import (
@@ -490,7 +490,7 @@ class FormateadorComprobanteTermico:
 
 @runtime_checkable
 class DispositivoEscpos(Protocol):
-    """Protocolo minimo del transporte de impresion ESC/POS (compatible con escpos.printer.Usb)."""
+    """Protocolo minimo del transporte de impresion ESC/POS (compatible con escpos.printer.Usb y Network)."""
 
     def text(self, txt: str) -> None:
         """Envia texto al buffer de la impresora termica."""
@@ -501,8 +501,19 @@ class DispositivoEscpos(Protocol):
         ...
 
     def close(self) -> None:
-        """Libera la conexion USB con la impresora."""
+        """Libera la conexion con la impresora."""
         ...
+
+
+def _cargar_clase_escpos(nombre_clase: str) -> Any:
+    """Importa de forma perezosa una clase de transporte desde ``escpos.printer``."""
+    try:
+        modulo_printer = importlib.import_module("escpos.printer")
+        return getattr(modulo_printer, nombre_clase)
+    except Exception as exc:
+        raise ErrorImpresionComprobante(
+            f"No se pudo cargar la libreria de impresion python-escpos: {exc}"
+        ) from exc
 
 
 def crear_dispositivo_usb_escpos(
@@ -517,13 +528,7 @@ def crear_dispositivo_usb_escpos(
         raise ErrorImpresionComprobante(
             "La impresora termica USB requiere configurar IMPRESORA_USB_ID_VENDOR e IMPRESORA_USB_ID_PRODUCT."
         )
-    try:
-        modulo_printer = importlib.import_module("escpos.printer")
-        clase_usb = modulo_printer.Usb
-    except Exception as exc:
-        raise ErrorImpresionComprobante(
-            f"No se pudo cargar la libreria de impresion python-escpos: {exc}"
-        ) from exc
+    clase_usb = _cargar_clase_escpos("Usb")
 
     try:
         dispositivo: DispositivoEscpos = clase_usb(
@@ -540,22 +545,71 @@ def crear_dispositivo_usb_escpos(
         ) from exc
 
 
+def crear_dispositivo_red_escpos(
+    *,
+    host: str | None,
+    port: int = 9100,
+    timeout: float = 5.0,
+) -> DispositivoEscpos:
+    """Instancia el adaptador de red TCP/IP de python-escpos de forma perezosa."""
+    host_limpio = (host or "").strip()
+    if not host_limpio:
+        raise ErrorImpresionComprobante(
+            "La impresora termica de red requiere configurar IMPRESORA_RED_HOST."
+        )
+    if not 1 <= port <= 65535:
+        raise ErrorImpresionComprobante(
+            f"Puerto de impresora de red invalido: {port}. Debe estar entre 1 y 65535."
+        )
+    if timeout <= 0:
+        raise ErrorImpresionComprobante(
+            f"Timeout de impresora de red invalido: {timeout}. Debe ser mayor a 0."
+        )
+
+    clase_red = _cargar_clase_escpos("Network")
+
+    try:
+        dispositivo: DispositivoEscpos = clase_red(
+            host=host_limpio,
+            port=port,
+            timeout=timeout,
+        )
+        return dispositivo
+    except Exception as exc:
+        raise ErrorImpresionComprobante(
+            f"No se pudo conectar con la impresora termica de red "
+            f"({host_limpio}:{port}): {exc}"
+        ) from exc
+
+
 class ImpresoraTermicaEscpos:
-    """Implementacion de la interfaz ``Impresion`` para impresora termica USB de 80 mm con python-escpos."""
+    """Implementacion de la interfaz ``Impresion`` para impresora termica USB o de red de 80 mm con python-escpos."""
 
     def __init__(
         self,
         *,
         datos_comercio: DatosComercioImpresion | None = None,
         fabrica_dispositivo: Callable[[], DispositivoEscpos] | None = None,
+        modo: ModoImpresion | None = None,
         id_vendor: int | None = None,
         id_product: int | None = None,
         in_ep: int = 0x82,
         out_ep: int = 0x01,
+        red_host: str | None = None,
+        red_puerto: int = 9100,
+        red_timeout: float = 5.0,
     ) -> None:
         self._formateador = FormateadorComprobanteTermico(datos_comercio)
         if fabrica_dispositivo is not None:
             self._fabrica_dispositivo = fabrica_dispositivo
+        elif modo == ModoImpresion.RED or (
+            modo is None and red_host is not None and id_vendor is None
+        ):
+            self._fabrica_dispositivo = lambda: crear_dispositivo_red_escpos(
+                host=red_host,
+                port=red_puerto,
+                timeout=red_timeout,
+            )
         else:
             self._fabrica_dispositivo = lambda: crear_dispositivo_usb_escpos(
                 id_vendor=id_vendor,
@@ -575,10 +629,14 @@ class ImpresoraTermicaEscpos:
         return cls(
             datos_comercio=DatosComercioImpresion.desde_configuracion(cfg),
             fabrica_dispositivo=fabrica_dispositivo,
+            modo=cfg.impresora_modo,
             id_vendor=cfg.impresora_usb_id_vendor,
             id_product=cfg.impresora_usb_id_product,
             in_ep=cfg.impresora_usb_in_ep,
             out_ep=cfg.impresora_usb_out_ep,
+            red_host=cfg.impresora_red_host,
+            red_puerto=cfg.impresora_red_puerto,
+            red_timeout=cfg.impresora_red_timeout,
         )
 
     @property
@@ -620,7 +678,7 @@ class ImpresoraTermicaEscpos:
             raise
         except Exception as exc:
             raise ErrorImpresionComprobante(
-                f"Fallo al enviar datos a la impresora termica USB: {exc}"
+                f"Fallo al enviar datos a la impresora termica: {exc}"
             ) from exc
         finally:
             cerrar = getattr(dispositivo, "close", None)
@@ -629,7 +687,7 @@ class ImpresoraTermicaEscpos:
                     cerrar()
                 except Exception:
                     logger.debug(
-                        "Error menor al cerrar la conexion USB de la impresora.",
+                        "Error menor al cerrar la conexion de la impresora.",
                         exc_info=True,
                     )
 
@@ -683,9 +741,13 @@ assert isinstance(DobleImpresion(), Impresion)
 def crear_proveedor_impresion_desde_configuracion(
     configuracion: Configuracion,
 ) -> Impresion:
-    """Construye el proveedor de impresion termica USB o el doble en memoria segun la configuracion."""
+    """Construye el proveedor de impresion termica (USB o red) o el doble en memoria segun la configuracion."""
     if (
-        configuracion.impresora_usb_id_vendor is not None
+        configuracion.impresora_modo == ModoImpresion.RED
+        and configuracion.impresora_red_host
+    ) or (
+        configuracion.impresora_modo == ModoImpresion.USB
+        and configuracion.impresora_usb_id_vendor is not None
         and configuracion.impresora_usb_id_product is not None
     ):
         return ImpresoraTermicaEscpos.desde_configuracion(configuracion)

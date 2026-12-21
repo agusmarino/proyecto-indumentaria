@@ -263,6 +263,18 @@ class DobleGestionVentas:
             return True, "Impresora térmica USB conectada correctamente (Vendor: 0x04b8, Product: 0x0e15)."
         return False, f"Dispositivo USB no encontrado (Vendor: 0x{id_vendor:04x}, Product: 0x{id_product:04x})."
 
+    def probar_impresora_red(
+        self,
+        *,
+        host: str,
+        port: int = 9100,
+        timeout: float = 5.0,
+    ) -> tuple[bool, str]:
+        _ = timeout
+        if host == "192.168.1.100" and port == 9100:
+            return True, "Impresora térmica de red conectada correctamente (192.168.1.100:9100)."
+        return False, f"No se pudo conectar con la impresora de red ({host}:{port})."
+
 
 def test_pantalla_configurar_arca_flujo_completo(
     qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -536,3 +548,102 @@ def test_pantalla_datos_negocio_edicion_y_guardado(
     assert contexto.configuracion.impresora_usb_id_vendor == 0x04B8
     assert contexto.configuracion.impresora_usb_id_product == 0x0E15
     assert doble_ventas.reconfigurado_impresion_con is not None
+
+
+def test_pantalla_datos_negocio_impresora_red_y_cambio_modo(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verifica el cambio entre simulacion, USB y red desde la interfaz de configuracion."""
+    _ = qapp
+    for var in (
+        "IMPRESORA_MODO",
+        "IMPRESORA_RED_HOST",
+        "IMPRESORA_RED_PUERTO",
+        "IMPRESORA_USB_ID_VENDOR",
+        "IMPRESORA_USB_ID_PRODUCT",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    dir_datos = tmp_path / "datos_app_red"
+    dir_datos.mkdir()
+    monkeypatch.setenv("INDUMENTARIA_DATOS_DIR", str(dir_datos))
+
+    archivo_env = dir_datos / ".env"
+    archivo_env.write_text("MODO_BD=local\n", encoding="utf-8")
+
+    from uuid import uuid4
+    from configuracion import ModoImpresion
+
+    admin = DatosUsuario(
+        id=uuid4(),
+        identificador="admin",
+        nombre="Administrador",
+        rol=RolUsuario.ADMINISTRADOR,
+        activo=True,
+        creado_en=datetime.now(tz=ZONA_HORARIA),
+    )
+
+    cfg_inicial = cargar_configuracion(ruta_env=archivo_env)
+    doble_ventas = DobleGestionVentas()
+    contexto = ContextoServiciosUI(
+        gestion_usuarios=DobleGestionUsuarios(es_admin=True),  # type: ignore[arg-type]
+        gestion_catalogo=None,  # type: ignore[arg-type]
+        gestion_stock=None,  # type: ignore[arg-type]
+        gestion_caja=None,  # type: ignore[arg-type]
+        gestion_ventas=doble_ventas,  # type: ignore[arg-type]
+        consulta_informes=None,  # type: ignore[arg-type]
+        configuracion=cfg_inicial,
+        ruta_env=archivo_env,
+    )
+
+    pantalla = PantallaConfigurarARCA(contexto, admin)
+
+    # Modo inicial: simulacion
+    assert pantalla.combo_modo_impresion.currentData() == ModoImpresion.SIMULACION.value
+    assert pantalla.campo_usb_vendor.isEnabled() is False
+    assert pantalla.campo_red_host.isEnabled() is False
+    assert pantalla.boton_probar_ticketera.isEnabled() is False
+
+    # Cambiar a modo Red
+    idx_red = pantalla.combo_modo_impresion.findData(ModoImpresion.RED.value)
+    assert idx_red >= 0
+    pantalla.combo_modo_impresion.setCurrentIndex(idx_red)
+    assert pantalla.campo_usb_vendor.isEnabled() is False
+    assert pantalla.campo_red_host.isEnabled() is True
+    assert pantalla.spin_red_puerto.isEnabled() is True
+    assert pantalla.boton_probar_ticketera.isEnabled() is True
+
+    # Sin host falla la prueba y el guardado
+    exito_vacio, _ = pantalla.ejecutar_prueba_ticketera()
+    assert exito_vacio is False
+    assert pantalla.ejecutar_guardado_datos_negocio() is False
+
+    # Con host y puerto validos prueba y guarda correctamente
+    pantalla.campo_red_host.setText("192.168.1.100")
+    pantalla.spin_red_puerto.setValue(9100)
+    exito_red, msg_red = pantalla.ejecutar_prueba_ticketera()
+    assert exito_red is True
+    assert "192.168.1.100:9100" in msg_red
+
+    assert pantalla.ejecutar_guardado_datos_negocio() is True
+    contenido_env = archivo_env.read_text(encoding="utf-8")
+    assert "IMPRESORA_MODO=red" in contenido_env
+    assert "IMPRESORA_RED_HOST=192.168.1.100" in contenido_env
+    assert "IMPRESORA_RED_PUERTO=9100" in contenido_env
+    assert contexto.configuracion is not None
+    assert contexto.configuracion.impresora_modo == ModoImpresion.RED
+    assert contexto.configuracion.impresora_red_host == "192.168.1.100"
+    assert contexto.configuracion.impresora_red_puerto == 9100
+
+    # Al reabrir la pantalla se carga directamente en modo Red con su IP y puerto
+    pantalla_recargada = PantallaConfigurarARCA(contexto, admin)
+    assert pantalla_recargada.combo_modo_impresion.currentData() == ModoImpresion.RED.value
+    assert pantalla_recargada.campo_red_host.text() == "192.168.1.100"
+    assert pantalla_recargada.spin_red_puerto.value() == 9100
+
+    # Cambiar de nuevo a simulacion desde la UI
+    idx_sim = pantalla_recargada.combo_modo_impresion.findData(ModoImpresion.SIMULACION.value)
+    pantalla_recargada.combo_modo_impresion.setCurrentIndex(idx_sim)
+    assert pantalla_recargada.ejecutar_guardado_datos_negocio() is True
+    assert contexto.configuracion.impresora_modo == ModoImpresion.SIMULACION
+    assert "IMPRESORA_MODO=simulacion" in archivo_env.read_text(encoding="utf-8")

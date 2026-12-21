@@ -24,7 +24,11 @@ if (-not $EsAdmin) {
     if (-not $Silencioso) {
         Write-Host "Elevando permisos a Administrador para la instalacion del driver..." -ForegroundColor Yellow
     }
-    Start-Process -FilePath "powershell.exe" -ArgumentList "-ExecutionPolicy Bypass -File `"$PSCommandPath`"" -Verb RunAs
+    $ArgumentosElevados = "-ExecutionPolicy Bypass -File `"$PSCommandPath`" -VendorId `"$VendorId`" -ProductId `"$ProductId`" -NombreDispositivo `"$NombreDispositivo`" -DirectorioDatos `"$DirectorioDatos`""
+    if ($Silencioso) {
+        $ArgumentosElevados += " -Silencioso"
+    }
+    Start-Process -FilePath "powershell.exe" -ArgumentList $ArgumentosElevados -Verb RunAs
     exit 0
 }
 
@@ -36,7 +40,6 @@ Write-Host "Dispositivo: $NombreDispositivo (VID: $VendorId, PID: $ProductId)"
 # 2. Detectar si el dispositivo USB esta conectado
 $VidLimpio = $VendorId.Replace("0x", "").ToUpper()
 $PidLimpio = $ProductId.Replace("0x", "").ToUpper()
-$PatronPnp = "*VID_${VidLimpio}&PID_${PidLimpio}*"
 
 $DispositivoEncontrado = Get-CimInstance Win32_PnPEntity -Filter "DeviceID LIKE '%$VidLimpio%' AND DeviceID LIKE '%$PidLimpio%'" -ErrorAction SilentlyContinue
 
@@ -49,9 +52,9 @@ if ($DispositivoEncontrado) {
 
 # 3. Buscar la herramienta de instalacion automatica wdi-simple.exe
 $CandidatosWdi = @(
-    Join-Path $PSScriptRoot "wdi-simple.exe",
-    Join-Path $PSScriptRoot "redist\wdi-simple.exe",
-    Join-Path $PSScriptRoot "..\redist\wdi-simple.exe",
+    (Join-Path $PSScriptRoot "wdi-simple.exe"),
+    (Join-Path $PSScriptRoot "redist\wdi-simple.exe"),
+    (Join-Path $PSScriptRoot "..\redist\wdi-simple.exe"),
     "C:\Program Files\SistemaIndumentaria\redist\wdi-simple.exe"
 )
 
@@ -75,9 +78,9 @@ if ($RutaWdi) {
 } else {
     # Si no esta wdi-simple, verificar si existe zadig.exe para generar zadig.ini preconfigurado
     $CandidatosZadig = @(
-        Join-Path $PSScriptRoot "zadig.exe",
-        Join-Path $PSScriptRoot "redist\zadig.exe",
-        Join-Path $PSScriptRoot "..\redist\zadig.exe",
+        (Join-Path $PSScriptRoot "zadig.exe"),
+        (Join-Path $PSScriptRoot "redist\zadig.exe"),
+        (Join-Path $PSScriptRoot "..\redist\zadig.exe"),
         "C:\Program Files\SistemaIndumentaria\redist\zadig.exe"
     )
     $RutaZadig = $null
@@ -107,9 +110,14 @@ pid = $ProductId
 driver = "WinUSB"
 "@
         Set-Content -Path $RutaIni -Value $ContenidoIni -Encoding ASCII
-        Write-Host "==> Abriendo Zadig con preconfiguracion lista..." -ForegroundColor Cyan
-        Write-Host "    (Seleccione la impresora y haga clic en 'Replace Driver' o 'Install Driver')" -ForegroundColor Yellow
-        Start-Process -FilePath $RutaZadig -Wait
+        if ($Silencioso) {
+            Write-Host "[AVISO] zadig.ini preconfigurado en '$RutaIni'." -ForegroundColor Yellow
+            Write-Host "        En modo silencioso no se abre la interfaz de Zadig; ejecute el acceso directo 'Configurar Impresora Termica USB' para finalizar el driver." -ForegroundColor Yellow
+        } else {
+            Write-Host "==> Abriendo Zadig con preconfiguracion lista..." -ForegroundColor Cyan
+            Write-Host "    (Seleccione la impresora y haga clic en 'Replace Driver' o 'Install Driver')" -ForegroundColor Yellow
+            Start-Process -FilePath $RutaZadig -Wait
+        }
     } else {
         Write-Host "[INFO] Para la instalacion del driver WinUSB:" -ForegroundColor Yellow
         Write-Host "       1. Descargue Zadig desde https://zadig.akeo.ie/"
@@ -124,33 +132,40 @@ if (Test-Path $RutaEnv) {
     Write-Host "==> Actualizando configuracion de impresora en '$RutaEnv'..." -ForegroundColor Cyan
     $Lineas = Get-Content $RutaEnv
     $NuevasLineas = @()
-    $YaVendor = $false
+    $ValoresImpresora = [ordered]@{
+        "IMPRESORA_MODO"           = "usb"
+        "IMPRESORA_USB_ID_VENDOR"  = $VendorId
+        "IMPRESORA_USB_ID_PRODUCT" = $ProductId
+        "IMPRESORA_USB_IN_EP"      = "0x81"
+        "IMPRESORA_USB_OUT_EP"     = "0x01"
+        "IMPRESORA_ANCHO_COLUMNAS" = "48"
+    }
+    $ClavesEncontradas = @{}
 
     foreach ($Linea in $Lineas) {
-        if ($Linea -match "^IMPRESORA_USB_ID_VENDOR=") {
-            $NuevasLineas += "IMPRESORA_USB_ID_VENDOR=$VendorId"
-            $YaVendor = $true
-        } elseif ($Linea -match "^IMPRESORA_USB_ID_PRODUCT=") {
-            $NuevasLineas += "IMPRESORA_USB_ID_PRODUCT=$ProductId"
-        } elseif ($Linea -match "^IMPRESORA_USB_IN_EP=") {
-            $NuevasLineas += "IMPRESORA_USB_IN_EP=0x81"
-        } elseif ($Linea -match "^IMPRESORA_USB_OUT_EP=") {
-            $NuevasLineas += "IMPRESORA_USB_OUT_EP=0x01"
-        } elseif ($Linea -match "^IMPRESORA_USB_ANCHO_COLUMNAS=") {
-            $NuevasLineas += "IMPRESORA_ANCHO_COLUMNAS=48"
-        } else {
+        $Reemplazada = $false
+        foreach ($Clave in $ValoresImpresora.Keys) {
+            if ($Linea -match "^${Clave}=") {
+                $NuevasLineas += "${Clave}=$($ValoresImpresora[$Clave])"
+                $ClavesEncontradas[$Clave] = $true
+                $Reemplazada = $true
+                break
+            }
+        }
+        if (-not $Reemplazada) {
             $NuevasLineas += $Linea
         }
     }
 
-    if (-not $YaVendor) {
-        $NuevasLineas += ""
-        $NuevasLineas += "# Impresora termica USB"
-        $NuevasLineas += "IMPRESORA_USB_ID_VENDOR=$VendorId"
-        $NuevasLineas += "IMPRESORA_USB_ID_PRODUCT=$ProductId"
-        $NuevasLineas += "IMPRESORA_USB_IN_EP=0x81"
-        $NuevasLineas += "IMPRESORA_USB_OUT_EP=0x01"
-        $NuevasLineas += "IMPRESORA_ANCHO_COLUMNAS=48"
+    $Faltantes = @($ValoresImpresora.Keys | Where-Object { -not $ClavesEncontradas.ContainsKey($_) })
+    if ($Faltantes.Count -gt 0) {
+        if (-not $ClavesEncontradas.ContainsKey("IMPRESORA_USB_ID_VENDOR")) {
+            $NuevasLineas += ""
+            $NuevasLineas += "# Impresora termica USB"
+        }
+        foreach ($Clave in $Faltantes) {
+            $NuevasLineas += "${Clave}=$($ValoresImpresora[$Clave])"
+        }
     }
 
     Set-Content -Path $RutaEnv -Value $NuevasLineas -Encoding UTF8
