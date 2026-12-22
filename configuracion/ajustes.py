@@ -61,6 +61,8 @@ class Configuracion:
     comercio_cuit: str = "30-00000000-0"
     comercio_domicilio: str = "Local Comercial"
     comercio_condicion_iva: str = "IVA Responsable Inscripto"
+    comercio_ingresos_brutos: str = ""
+    comercio_inicio_actividades: str = ""
     comercio_leyenda_pie: str = (
         "Gracias por su compra - Cambios con etiqueta y comprobante"
     )
@@ -330,6 +332,10 @@ def cargar_configuracion(
         os.getenv("COMERCIO_CONDICION_IVA", "").strip()
         or "IVA Responsable Inscripto"
     )
+    comercio_ingresos_brutos = os.getenv("COMERCIO_INGRESOS_BRUTOS", "").strip()
+    comercio_inicio_actividades = os.getenv(
+        "COMERCIO_INICIO_ACTIVIDADES", ""
+    ).strip()
     comercio_leyenda_pie = (
         os.getenv("COMERCIO_LEYENDA_PIE", "").strip()
         or "Gracias por su compra - Cambios con etiqueta y comprobante"
@@ -451,6 +457,8 @@ def cargar_configuracion(
         comercio_cuit=comercio_cuit,
         comercio_domicilio=comercio_domicilio,
         comercio_condicion_iva=comercio_condicion_iva,
+        comercio_ingresos_brutos=comercio_ingresos_brutos,
+        comercio_inicio_actividades=comercio_inicio_actividades,
         comercio_leyenda_pie=comercio_leyenda_pie,
         impresora_modo=impresora_modo,
         impresora_windows_nombre=impresora_windows_nombre,

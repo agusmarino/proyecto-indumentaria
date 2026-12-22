@@ -284,7 +284,7 @@ begin
     'ARCA_PUNTO_VENTA=1' + NL +
     'ARCA_RUTA_CERTIFICADO=certificados/arca_homologacion.crt' + NL +
     'ARCA_RUTA_CLAVE_PRIVADA=certificados/arca_homologacion.key' + NL +
-    'ARCA_MONTO_TOPE_SIN_IDENTIFICAR=' + NL +
+    'ARCA_MONTO_TOPE_SIN_IDENTIFICAR=10000000.00' + NL +
     NL +
     '# Datos del comercio para impresion de comprobantes' + NL +
     'COMERCIO_NOMBRE=TIENDA DE INDUMENTARIA' + NL +
@@ -292,6 +292,8 @@ begin
     'COMERCIO_CUIT=30-00000000-0' + NL +
     'COMERCIO_DOMICILIO=Local Comercial' + NL +
     'COMERCIO_CONDICION_IVA=IVA Responsable Inscripto' + NL +
+    'COMERCIO_INGRESOS_BRUTOS=' + NL +
+    'COMERCIO_INICIO_ACTIVIDADES=' + NL +
     'COMERCIO_LEYENDA_PIE=Gracias por su compra - Cambios con etiqueta y comprobante' + NL +
     NL +
     '# Impresora termica ESC/POS (rollo 80 mm / 48 columnas; modo: "simulacion", "windows", "usb" o "red")' + NL +

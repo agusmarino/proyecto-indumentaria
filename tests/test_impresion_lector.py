@@ -436,6 +436,10 @@ def test_configuracion_y_adaptador_impresora_red(
 
 def test_formateador_termico_80mm_ticket_factura_b_y_nota_credito_b() -> None:
     """Verifica el formato de 48 columnas para Ticket no fiscal, Factura B y Nota de Credito B."""
+    import base64
+    import json
+    from logica.ventas.impresion import URL_QR_ARCA, generar_url_qr_arca
+
     datos_comercio = DatosComercioImpresion(
         nombre_comercio="BOUTIQUE PALERMO",
         razon_social="Boutique Palermo S.R.L.",
@@ -444,6 +448,8 @@ def test_formateador_termico_80mm_ticket_factura_b_y_nota_credito_b() -> None:
         condicion_iva="IVA Responsable Inscripto",
         leyenda_pie="Gracias por elegirnos - Cambios dentro de los 15 dias con etiqueta",
         ancho_columnas=ANCHO_TERMICO_80MM,
+        ingresos_brutos="901-709998-8",
+        inicio_actividades="01/03/2020",
     )
     formateador = FormateadorComprobanteTermico(datos_comercio)
     assert formateador.ancho_columnas == 48
@@ -514,8 +520,10 @@ def test_formateador_termico_80mm_ticket_factura_b_y_nota_credito_b() -> None:
     assert "-$3000.00" in impreso_ticket.texto
     assert "Efectivo" in impreso_ticket.texto
     assert "QR" in impreso_ticket.texto
+    assert impreso_ticket.qr_url is None
+    assert "Ley 27.743" not in impreso_ticket.texto
 
-    # 2. Factura B
+    # 2. Factura B (con receptor DNI identificado, IIBB, Inicio Actividades, Ley 27.743 y QR RG 4892)
     comp_factura = DatosComprobanteVenta(
         id=uuid4(),
         venta_id=venta_id,
@@ -526,6 +534,8 @@ def test_formateador_termico_80mm_ticket_factura_b_y_nota_credito_b() -> None:
         vencimiento_cae=date(2026, 11, 4),
         importe_total=Decimal("27000.00"),
         emitido_en=instante,
+        doc_tipo_receptor=96,
+        doc_nro_receptor=35123456,
     )
     impreso_factura = formateador.formatear(comp_factura, venta_ticket)
     assert impreso_factura.tipo_comprobante == "factura_b"
@@ -533,12 +543,44 @@ def test_formateador_termico_80mm_ticket_factura_b_y_nota_credito_b() -> None:
     assert "FACTURA B - COD. 006" in impreso_factura.texto
     assert "Boutique Palermo S.R.L." in impreso_factura.texto
     assert "30-70999888-7" in impreso_factura.texto
+    assert "Ing. Brutos:" in impreso_factura.texto
+    assert "901-709998-8" in impreso_factura.texto
+    assert "INICIO DE ACTIVIDADES:" in impreso_factura.texto
+    assert "01/03/2020" in impreso_factura.texto
     assert "IVA Responsable Inscripto" in impreso_factura.texto
-    assert "0001-00000105" in impreso_factura.texto
+    assert "00001-00000105" in impreso_factura.texto
+    assert "A CONSUMIDOR FINAL" in impreso_factura.texto
+    assert "DNI:" in impreso_factura.texto
+    assert "35123456" in impreso_factura.texto
+    assert "Régimen de Transparencia Fiscal al Consumidor" in impreso_factura.texto
+    assert "(Ley 27.743)" in impreso_factura.texto
+    assert "IVA Contenido:" in impreso_factura.texto
+    assert "$4685.95" in impreso_factura.texto
+    assert "Otros Impuestos Nacionales Indirectos:" in impreso_factura.texto
+    assert "$0.00" in impreso_factura.texto
     assert "74399001234567" in impreso_factura.texto
     assert "04/11/2026" in impreso_factura.texto
+    assert impreso_factura.qr_url is not None
+    assert impreso_factura.qr_url.startswith(f"{URL_QR_ARCA}?p=")
+    payload_b64 = impreso_factura.qr_url.split("?p=", 1)[1]
+    payload_qr = json.loads(base64.b64decode(payload_b64).decode("utf-8"))
+    assert payload_qr == {
+        "ver": 1,
+        "fecha": "2026-10-25",
+        "cuit": 30709998887,
+        "ptoVta": 1,
+        "tipoCmp": 6,
+        "nroCmp": 105,
+        "importe": 27000.0,
+        "moneda": "PES",
+        "ctz": 1,
+        "tipoDocRec": 96,
+        "nroDocRec": 35123456,
+        "tipoCodAut": "E",
+        "codAut": 74399001234567,
+    }
 
-    # 3. Nota de Credito B
+    # 3. Nota de Credito B (Consumidor Final sin identificar)
     comp_nc = DatosComprobanteVenta(
         id=uuid4(),
         venta_id=venta_id,
@@ -555,9 +597,26 @@ def test_formateador_termico_80mm_ticket_factura_b_y_nota_credito_b() -> None:
     assert impreso_nc.tipo_comprobante == "nota_credito_b"
     assert all(len(linea) <= 48 for linea in impreso_nc.lineas)
     assert "NOTA DE CREDITO B - COD. 008" in impreso_nc.texto
-    assert "0001-00000012" in impreso_nc.texto
+    assert "00001-00000012" in impreso_nc.texto
+    assert "Ing. Brutos:" in impreso_nc.texto
+    assert "INICIO DE ACTIVIDADES:" in impreso_nc.texto
+    assert "A CONSUMIDOR FINAL" in impreso_nc.texto
+    assert "Ley 27.743" in impreso_nc.texto
+    assert "$2342.98" in impreso_nc.texto
     assert "74399007654321" in impreso_nc.texto
     assert "$13500.00" in impreso_nc.texto
+    assert impreso_nc.qr_url is not None
+    nc_b64 = impreso_nc.qr_url.split("?p=", 1)[1]
+    nc_qr = json.loads(base64.b64decode(nc_b64).decode("utf-8"))
+    assert nc_qr["tipoCmp"] == 8
+    assert nc_qr["nroCmp"] == 12
+    assert nc_qr["tipoDocRec"] == 99
+    assert nc_qr["nroDocRec"] == 0
+    assert nc_qr["codAut"] == 74399007654321
+
+    # Sin CUIT valido o sin CAE no se genera URL de QR
+    assert generar_url_qr_arca(DatosComercioImpresion(cuit="invalido"), comp_factura) is None
+    assert generar_url_qr_arca(datos_comercio, comp_ticket) is None
 
 
 # =============================================================================
@@ -1116,6 +1175,7 @@ def test_dispositivo_windows_raw_y_configuracion_modo_windows(
     )
     disp.open()
     disp.text("TIENDA INDUMENTARIA\nAño ñ áéíóú\n")
+    disp.qr("https://www.arca.gob.ar/fe/qr/?p=e30=", size=4, native=True)
     disp.cut()
     disp.close()
 
@@ -1125,6 +1185,9 @@ def test_dispositivo_windows_raw_y_configuracion_modo_windows(
     assert datos_env.startswith(b"\x1b@\x1bt\x02")
     assert datos_env.endswith(b"\n\n\n\x1dV\x42\x00")
     assert "Año ñ áéíóú".encode("cp850") in datos_env
+    assert b"\x1ba\x01\x1d(k\x04\x00\x31\x41\x32\x00" in datos_env
+    assert b"https://www.arca.gob.ar/fe/qr/?p=e30=" in datos_env
+    assert b"\x1d(k\x03\x00\x31\x51\x30\n\x1ba\x00" in datos_env
 
     # Error libusb en Windows cuando usa driver estandar se enriquece con recomendacion accionable
     detalle_enriq = _enriquecer_detalle_error_usb(

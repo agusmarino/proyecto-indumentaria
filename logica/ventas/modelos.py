@@ -130,6 +130,8 @@ class DatosComprobanteVenta:
     importe_total: Decimal
     emitido_en: datetime
     comprobante_asociado_id: UUID | None = None
+    doc_tipo_receptor: int | None = None
+    doc_nro_receptor: int | None = None
 
 
 @dataclass(frozen=True)

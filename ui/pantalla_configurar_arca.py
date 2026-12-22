@@ -151,6 +151,16 @@ class PantallaConfigurarARCA(QWidget):
         self.campo_cuit_comercio.textChanged.connect(self.actualizar_vista_previa_ticket)
         layout_form.addRow("CUIT Comercial:", self.campo_cuit_comercio)
 
+        self.campo_ingresos_brutos = QLineEdit(grupo_datos)
+        self.campo_ingresos_brutos.setPlaceholderText("Ej: 30-71234567-9 o No Contribuyente")
+        self.campo_ingresos_brutos.textChanged.connect(self.actualizar_vista_previa_ticket)
+        layout_form.addRow("Ingresos Brutos (IIBB):", self.campo_ingresos_brutos)
+
+        self.campo_inicio_actividades = QLineEdit(grupo_datos)
+        self.campo_inicio_actividades.setPlaceholderText("Ej: 01/03/2020")
+        self.campo_inicio_actividades.textChanged.connect(self.actualizar_vista_previa_ticket)
+        layout_form.addRow("Inicio de Actividades:", self.campo_inicio_actividades)
+
         self.campo_domicilio = QLineEdit(grupo_datos)
         self.campo_domicilio.setPlaceholderText("Ej: Av. Santa Fe 1234, Local 5")
         self.campo_domicilio.textChanged.connect(self.actualizar_vista_previa_ticket)
@@ -626,6 +636,8 @@ class PantallaConfigurarARCA(QWidget):
                 condicion_iva=datos_comercio["COMERCIO_CONDICION_IVA"],
                 leyenda_pie=datos_comercio["COMERCIO_LEYENDA_PIE"],
                 ancho_columnas=ancho_columnas,
+                ingresos_brutos=datos_comercio["COMERCIO_INGRESOS_BRUTOS"],
+                inicio_actividades=datos_comercio["COMERCIO_INICIO_ACTIVIDADES"],
                 windows_nombre=windows_nombre,
                 id_vendor=id_vendor,
                 id_product=id_product,
@@ -752,7 +764,7 @@ class PantallaConfigurarARCA(QWidget):
         layout_fiscal.addRow("CUIT en ARCA (Contribuyente):", self.campo_cuit)
 
         self.spin_punto_venta = QSpinBox(grupo_fiscal)
-        self.spin_punto_venta.setRange(1, 9999)
+        self.spin_punto_venta.setRange(1, 99999)
         self.spin_punto_venta.setValue(1)
         layout_fiscal.addRow("Punto de Venta Habilitado:", self.spin_punto_venta)
 
@@ -780,7 +792,9 @@ class PantallaConfigurarARCA(QWidget):
         layout_fiscal.addRow("", self.etiqueta_aviso_produccion)
 
         self.campo_tope_sin_identificar = QLineEdit(grupo_fiscal)
-        self.campo_tope_sin_identificar.setPlaceholderText("Ej: 344488.00 (opcional, sin límite si está vacío)")
+        self.campo_tope_sin_identificar.setPlaceholderText(
+            "Ej: 10000000.00 (RG 5700/2025; vacío = sin límite)"
+        )
         layout_fiscal.addRow("Tope Consumidor Final ($):", self.campo_tope_sin_identificar)
 
         ayuda_tope = QLabel(
@@ -895,6 +909,8 @@ class PantallaConfigurarARCA(QWidget):
         self.campo_nombre_fantasia.setText(cfg.comercio_nombre)
         self.campo_razon_social.setText(cfg.comercio_razon_social)
         self.campo_cuit_comercio.setText(cfg.comercio_cuit or cfg.arca_cuit or "")
+        self.campo_ingresos_brutos.setText(cfg.comercio_ingresos_brutos)
+        self.campo_inicio_actividades.setText(cfg.comercio_inicio_actividades)
         self.campo_domicilio.setText(cfg.comercio_domicilio)
 
         idx_iva = self.combo_condicion_iva.findText(cfg.comercio_condicion_iva)
@@ -983,6 +999,8 @@ class PantallaConfigurarARCA(QWidget):
         nombre_comercio = self.campo_nombre_fantasia.text().strip() or "TIENDA DE INDUMENTARIA"
         razon_social = self.campo_razon_social.text().strip() or "Tienda de Indumentaria S.R.L."
         cuit = self.campo_cuit_comercio.text().strip() or "30-00000000-0"
+        ingresos_brutos = self.campo_ingresos_brutos.text().strip()
+        inicio_actividades = self.campo_inicio_actividades.text().strip()
         domicilio = self.campo_domicilio.text().strip() or "Local Comercial"
         condicion_iva = self.combo_condicion_iva.currentText()
         leyenda_pie = (
@@ -1000,11 +1018,18 @@ class PantallaConfigurarARCA(QWidget):
                 condicion_iva=condicion_iva,
                 leyenda_pie=leyenda_pie,
                 ancho_columnas=ancho_columnas,
+                ingresos_brutos=ingresos_brutos,
+                inicio_actividades=inicio_actividades,
             )
             self.vista_previa_ticket.setText(preview)
         except Exception:
             sep = "=" * ancho_columnas
             sep_guion = "-" * ancho_columnas
+            extras_emisor = ""
+            if ingresos_brutos:
+                extras_emisor += f"Ing. Brutos: {ingresos_brutos}\n"
+            if inicio_actividades:
+                extras_emisor += f"INICIO DE ACTIVIDADES: {inicio_actividades}\n"
             texto = (
                 f"{sep}\n"
                 f"{nombre_comercio.center(ancho_columnas)}\n"
@@ -1012,6 +1037,7 @@ class PantallaConfigurarARCA(QWidget):
                 f"CUIT: {cuit}\n"
                 f"Domicilio: {domicilio}\n"
                 f"Cond. IVA: {condicion_iva}\n"
+                f"{extras_emisor}"
                 f"{sep_guion}\n"
                 f"{'TICKET DE VENTA (EJEMPLO)'.center(ancho_columnas)}\n"
                 f"{sep_guion}\n"
@@ -1143,6 +1169,8 @@ class PantallaConfigurarARCA(QWidget):
             "COMERCIO_NOMBRE": nombre_fantasia,
             "COMERCIO_RAZON_SOCIAL": razon_social,
             "COMERCIO_CUIT": cuit_formateado,
+            "COMERCIO_INGRESOS_BRUTOS": self.campo_ingresos_brutos.text().strip(),
+            "COMERCIO_INICIO_ACTIVIDADES": self.campo_inicio_actividades.text().strip(),
             "COMERCIO_DOMICILIO": domicilio,
             "COMERCIO_CONDICION_IVA": condicion_iva,
             "COMERCIO_LEYENDA_PIE": leyenda_pie,

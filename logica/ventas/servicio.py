@@ -962,6 +962,12 @@ class ServicioVentas(
                 cae=cae_bd,
                 vencimiento_cae=vencimiento_cae_bd,
                 importe_total=estado_calculado.total,
+                doc_tipo_receptor=(
+                    comprobante_arca.doc_tipo if comprobante_arca is not None else None
+                ),
+                doc_nro_receptor=(
+                    comprobante_arca.doc_nro if comprobante_arca is not None else None
+                ),
                 comprobante_asociado_id=None,
                 emitido_en=emitido_en_bd,
             )
@@ -980,6 +986,8 @@ class ServicioVentas(
                     CUANTIZACION_MONEDA
                 ),
                 emitido_en=entidad_comprobante.emitido_en,
+                doc_tipo_receptor=entidad_comprobante.doc_tipo_receptor,
+                doc_nro_receptor=entidad_comprobante.doc_nro_receptor,
             )
 
             return DatosVenta(

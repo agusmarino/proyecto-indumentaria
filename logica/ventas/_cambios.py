@@ -1161,6 +1161,8 @@ class _CambiosMixin(_BaseServicioVentas):
                         cae=cae_nc,
                         vencimiento_cae=nc_arca.vencimiento_cae,
                         importe_total=importe_nc,
+                        doc_tipo_receptor=nc_arca.doc_tipo,
+                        doc_nro_receptor=nc_arca.doc_nro,
                         comprobante_asociado_id=cambio_interno.factura_origen.id,
                         emitido_en=nc_arca.emitido_en,
                     )
@@ -1179,6 +1181,8 @@ class _CambiosMixin(_BaseServicioVentas):
                         ),
                         emitido_en=entidad_nc.emitido_en,
                         comprobante_asociado_id=entidad_nc.comprobante_asociado_id,
+                        doc_tipo_receptor=entidad_nc.doc_tipo_receptor,
+                        doc_nro_receptor=entidad_nc.doc_nro_receptor,
                     )
 
             (
@@ -1267,6 +1271,16 @@ class _CambiosMixin(_BaseServicioVentas):
                 cae=cae_bd,
                 vencimiento_cae=vencimiento_cae_bd,
                 importe_total=estado.total,
+                doc_tipo_receptor=(
+                    comprobante_nueva_venta_arca.doc_tipo
+                    if comprobante_nueva_venta_arca is not None
+                    else None
+                ),
+                doc_nro_receptor=(
+                    comprobante_nueva_venta_arca.doc_nro
+                    if comprobante_nueva_venta_arca is not None
+                    else None
+                ),
                 comprobante_asociado_id=None,
                 emitido_en=emitido_en_bd,
             )
@@ -1285,6 +1299,8 @@ class _CambiosMixin(_BaseServicioVentas):
                     CUANTIZACION_MONEDA
                 ),
                 emitido_en=entidad_comprobante.emitido_en,
+                doc_tipo_receptor=entidad_comprobante.doc_tipo_receptor,
+                doc_nro_receptor=entidad_comprobante.doc_nro_receptor,
             )
 
             venta_nueva_dto = DatosVenta(

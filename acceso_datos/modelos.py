@@ -403,6 +403,8 @@ class Comprobante(Base):
     cae: Mapped[str | None] = mapped_column(String(30), nullable=True)
     vencimiento_cae: Mapped[date | None] = mapped_column(Date, nullable=True)
     importe_total: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    doc_tipo_receptor: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    doc_nro_receptor: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     comprobante_asociado_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("comprobantes.id", ondelete="RESTRICT"),

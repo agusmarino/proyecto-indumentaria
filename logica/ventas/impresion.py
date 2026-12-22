@@ -1,18 +1,28 @@
 """Implementacion de la interfaz Impresion para impresora termica USB o de red (ESC/POS 80 mm) y doble de prueba."""
 
+import base64
 from collections.abc import Callable
 import ctypes
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 import importlib
+import json
 import logging
 import sys
 from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
 
 from configuracion import Configuracion, ModoImpresion, ZONA_HORARIA
-from integracion_arca.modelos import TipoComprobanteFiscal
+from integracion_arca.modelos import (
+    DOC_TIPO_CONSUMIDOR_FINAL,
+    DOC_TIPO_CUIL,
+    DOC_TIPO_CUIT,
+    DOC_TIPO_DNI,
+    MONEDA_PESOS_ARCA,
+    TipoComprobanteFiscal,
+)
+from integracion_arca.servicio import calcular_importes_comprobante_b
 from logica.caja.modelos import MedioPago
 from logica.ventas.errores import (
     ErrorDatosVentaInvalidos,
@@ -28,8 +38,15 @@ from logica.ventas.protocolo import Impresion
 logger = logging.getLogger("indumentaria.logica.ventas.impresion")
 
 ANCHO_TERMICO_80MM: int = 48
+URL_QR_ARCA: str = "https://www.arca.gob.ar/fe/qr/"
 _CUANTIZACION_MONEDA = Decimal("0.01")
 _CERO = Decimal("0.00")
+
+_ETIQUETAS_DOC_RECEPTOR: dict[int, str] = {
+    DOC_TIPO_DNI: "DNI",
+    DOC_TIPO_CUIT: "CUIT",
+    DOC_TIPO_CUIL: "CUIL",
+}
 
 _ETIQUETAS_MEDIO_PAGO: dict[str, str] = {
     MedioPago.EFECTIVO.value: "Efectivo",
@@ -89,6 +106,8 @@ class DatosComercioImpresion:
         "Gracias por su compra - Cambios con etiqueta y comprobante"
     )
     ancho_columnas: int = ANCHO_TERMICO_80MM
+    ingresos_brutos: str = ""
+    inicio_actividades: str = ""
 
     @classmethod
     def desde_configuracion(cls, cfg: Configuracion) -> "DatosComercioImpresion":
@@ -101,6 +120,8 @@ class DatosComercioImpresion:
             condicion_iva=cfg.comercio_condicion_iva,
             leyenda_pie=cfg.comercio_leyenda_pie,
             ancho_columnas=cfg.impresora_ancho_columnas,
+            ingresos_brutos=cfg.comercio_ingresos_brutos,
+            inicio_actividades=cfg.comercio_inicio_actividades,
         )
 
 
@@ -117,6 +138,69 @@ class ComprobanteFormateado:
     importe_total: Decimal
     lineas: tuple[str, ...]
     texto: str
+    qr_url: str | None = None
+
+
+def generar_url_qr_arca(
+    datos_comercio: DatosComercioImpresion,
+    comprobante: DatosComprobanteVenta,
+) -> str | None:
+    """Genera la URL del codigo QR obligatorio de ARCA (RG 4892/2020) para Factura B o NC B."""
+    tipo = _normalizar_tipo_comprobante_str(comprobante.tipo_comprobante)
+    if tipo == TipoComprobanteVenta.FACTURA_B.value:
+        tipo_cmp = TipoComprobanteFiscal.FACTURA_B.codigo_arca
+    elif tipo == TipoComprobanteFiscal.NOTA_CREDITO_B.value:
+        tipo_cmp = TipoComprobanteFiscal.NOTA_CREDITO_B.codigo_arca
+    else:
+        return None
+
+    cae_limpio = (comprobante.cae or "").strip()
+    if not cae_limpio or not cae_limpio.isdigit():
+        return None
+    cuit_limpio = "".join(c for c in datos_comercio.cuit if c.isdigit())
+    if len(cuit_limpio) != 11:
+        return None
+    if comprobante.punto_venta is None or comprobante.punto_venta <= 0:
+        return None
+    if comprobante.numero_comprobante <= 0:
+        return None
+
+    instante = comprobante.emitido_en
+    fecha_ba = (
+        instante.replace(tzinfo=ZONA_HORARIA)
+        if instante.tzinfo is None
+        else instante.astimezone(ZONA_HORARIA)
+    )
+    importe = comprobante.importe_total.quantize(_CUANTIZACION_MONEDA)
+    if comprobante.doc_nro_receptor is not None and comprobante.doc_nro_receptor > 0:
+        doc_tipo_rec = (
+            comprobante.doc_tipo_receptor
+            if comprobante.doc_tipo_receptor is not None
+            else DOC_TIPO_CONSUMIDOR_FINAL
+        )
+        doc_nro_rec = int(comprobante.doc_nro_receptor)
+    else:
+        doc_tipo_rec = DOC_TIPO_CONSUMIDOR_FINAL
+        doc_nro_rec = 0
+
+    payload: dict[str, int | float | str] = {
+        "ver": 1,
+        "fecha": fecha_ba.strftime("%Y-%m-%d"),
+        "cuit": int(cuit_limpio),
+        "ptoVta": int(comprobante.punto_venta),
+        "tipoCmp": tipo_cmp,
+        "nroCmp": int(comprobante.numero_comprobante),
+        "importe": float(importe),
+        "moneda": MONEDA_PESOS_ARCA,
+        "ctz": 1,
+        "tipoDocRec": int(doc_tipo_rec),
+        "nroDocRec": doc_nro_rec,
+        "tipoCodAut": "E",
+        "codAut": int(cae_limpio),
+    }
+    json_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    b64 = base64.b64encode(json_bytes).decode("ascii")
+    return f"{URL_QR_ARCA}?p={b64}"
 
 
 class FormateadorComprobanteTermico:
@@ -161,6 +245,7 @@ class FormateadorComprobanteTermico:
 
         lineas_ajustadas = tuple(self._ajustar_linea(linea) for linea in lineas)
         texto = "\n".join(lineas_ajustadas) + "\n"
+        qr_url = generar_url_qr_arca(self._comercio, comprobante)
         return ComprobanteFormateado(
             comprobante_id=comprobante.id,
             venta_id=venta.id,
@@ -171,6 +256,7 @@ class FormateadorComprobanteTermico:
             importe_total=comprobante.importe_total.quantize(_CUANTIZACION_MONEDA),
             lineas=lineas_ajustadas,
             texto=texto,
+            qr_url=qr_url,
         )
 
     def _formatear_ticket_no_fiscal(
@@ -215,7 +301,7 @@ class FormateadorComprobanteTermico:
         venta: DatosVenta,
     ) -> list[str]:
         pto_vta = comprobante.punto_venta or 1
-        numeracion = f"{pto_vta:04d}-{comprobante.numero_comprobante:08d}"
+        numeracion = f"{pto_vta:05d}-{comprobante.numero_comprobante:08d}"
 
         lineas: list[str] = [
             self._separador("="),
@@ -224,6 +310,7 @@ class FormateadorComprobanteTermico:
             self._dos_columnas("CUIT:", self._comercio.cuit),
             self._ajustar_linea(f"Domicilio: {self._comercio.domicilio}"),
             self._ajustar_linea(f"Cond. IVA: {self._comercio.condicion_iva}"),
+            *self._bloque_emisor_fiscal(),
             self._separador("-"),
             self._centrar("FACTURA B - COD. 006"),
             self._dos_columnas("Comprobante:", numeracion),
@@ -231,7 +318,7 @@ class FormateadorComprobanteTermico:
                 "Fecha:",
                 _formatear_fecha_hora_ba(comprobante.emitido_en),
             ),
-            self._dos_columnas("Receptor:", "Consumidor Final"),
+            *self._bloque_receptor_fiscal(comprobante),
         ]
         if venta.es_cambio:
             lineas.append(self._centrar("CAMBIO DE MERCADERIA"))
@@ -244,6 +331,7 @@ class FormateadorComprobanteTermico:
                 )
 
         lineas.extend(self._bloque_items_y_totales(venta))
+        lineas.extend(self._bloque_transparencia_fiscal(comprobante.importe_total))
         lineas.extend(self._bloque_fiscal_cae(comprobante))
         lineas.extend(self._bloque_pie_comercial())
         return lineas
@@ -254,7 +342,7 @@ class FormateadorComprobanteTermico:
         venta: DatosVenta,
     ) -> list[str]:
         pto_vta = comprobante.punto_venta or 1
-        numeracion = f"{pto_vta:04d}-{comprobante.numero_comprobante:08d}"
+        numeracion = f"{pto_vta:05d}-{comprobante.numero_comprobante:08d}"
 
         lineas: list[str] = [
             self._separador("="),
@@ -263,6 +351,7 @@ class FormateadorComprobanteTermico:
             self._dos_columnas("CUIT:", self._comercio.cuit),
             self._ajustar_linea(f"Domicilio: {self._comercio.domicilio}"),
             self._ajustar_linea(f"Cond. IVA: {self._comercio.condicion_iva}"),
+            *self._bloque_emisor_fiscal(),
             self._separador("-"),
             self._centrar("NOTA DE CREDITO B - COD. 008"),
             self._dos_columnas("Nota Credito:", numeracion),
@@ -270,7 +359,7 @@ class FormateadorComprobanteTermico:
                 "Fecha:",
                 _formatear_fecha_hora_ba(comprobante.emitido_en),
             ),
-            self._dos_columnas("Receptor:", "Consumidor Final"),
+            *self._bloque_receptor_fiscal(comprobante),
             self._separador("-"),
         ]
 
@@ -285,7 +374,7 @@ class FormateadorComprobanteTermico:
             ):
                 pv_orig = venta.comprobante.punto_venta or pto_vta
                 nro_orig = (
-                    f"{pv_orig:04d}-{venta.comprobante.numero_comprobante:08d}"
+                    f"{pv_orig:05d}-{venta.comprobante.numero_comprobante:08d}"
                 )
                 lineas.append(self._dos_columnas("Factura B orig.:", nro_orig))
             for item in venta.items:
@@ -323,6 +412,7 @@ class FormateadorComprobanteTermico:
                 ),
             ]
         )
+        lineas.extend(self._bloque_transparencia_fiscal(comprobante.importe_total))
         lineas.extend(self._bloque_fiscal_cae(comprobante))
         lineas.extend(self._bloque_pie_comercial())
         return lineas
@@ -423,6 +513,62 @@ class FormateadorComprobanteTermico:
                     )
                 )
 
+        return lineas
+
+    def _bloque_emisor_fiscal(self) -> list[str]:
+        """Incluye Ingresos Brutos e Inicio de Actividades cuando estan configurados (RG 1415)."""
+        lineas: list[str] = []
+        iibb = self._comercio.ingresos_brutos.strip()
+        if iibb:
+            lineas.append(self._dos_columnas("Ing. Brutos:", iibb))
+        inicio = self._comercio.inicio_actividades.strip()
+        if inicio:
+            lineas.append(self._dos_columnas("INICIO DE ACTIVIDADES:", inicio))
+        return lineas
+
+    def _bloque_receptor_fiscal(
+        self,
+        comprobante: DatosComprobanteVenta,
+    ) -> list[str]:
+        """Incluye leyenda obligatoria 'A CONSUMIDOR FINAL' y documento si fue identificado."""
+        lineas: list[str] = [self._centrar("A CONSUMIDOR FINAL")]
+        doc_tipo = comprobante.doc_tipo_receptor
+        doc_nro = comprobante.doc_nro_receptor
+        if (
+            doc_nro is not None
+            and doc_nro > 0
+            and doc_tipo in _ETIQUETAS_DOC_RECEPTOR
+        ):
+            lineas.append(
+                self._dos_columnas(
+                    f"{_ETIQUETAS_DOC_RECEPTOR[doc_tipo]}:",
+                    str(doc_nro),
+                )
+            )
+        return lineas
+
+    def _bloque_transparencia_fiscal(
+        self,
+        importe_total: Decimal,
+    ) -> list[str]:
+        """Genera el bloque obligatorio de Transparencia Fiscal al Consumidor (Ley 27.743 / RG 5614/2024)."""
+        if importe_total <= _CERO:
+            return []
+        _, _, importe_iva = calcular_importes_comprobante_b(importe_total)
+        lineas: list[str] = [self._separador("-")]
+        for fragmento in self._dividir_texto(
+            "Régimen de Transparencia Fiscal al Consumidor (Ley 27.743)"
+        ):
+            lineas.append(self._centrar(fragmento))
+        lineas.append(
+            self._dos_columnas("IVA Contenido:", _formatear_importe(importe_iva))
+        )
+        lineas.append(
+            self._dos_columnas(
+                "Otros Impuestos Nacionales Indirectos:",
+                _formatear_importe(_CERO),
+            )
+        )
         return lineas
 
     def _bloque_fiscal_cae(
@@ -752,6 +898,31 @@ class DispositivoWindowsRaw:
         self._buffer.extend(normalizado.encode(self._codificacion, errors="replace"))
         self._tiene_datos = True
 
+    def qr(self, content: str, *, size: int = 4, native: bool = True) -> None:
+        """Agrega un codigo QR nativo ESC/POS (GS ( k, Modelo 2, nivel M) centrado al trabajo RAW."""
+        _ = native
+        if not content:
+            return
+        tamano = max(1, min(16, int(size)))
+        datos = content.encode("utf-8")
+        longitud = len(datos) + 3
+        if longitud > 65535:
+            raise ErrorImpresionComprobante(
+                "El contenido del codigo QR excede el maximo permitido por ESC/POS."
+            )
+        p_l = longitud & 0xFF
+        p_h = (longitud >> 8) & 0xFF
+        self._buffer.extend(b"\x1ba\x01")
+        self._buffer.extend(b"\x1d(k\x04\x00\x31\x41\x32\x00")
+        self._buffer.extend(bytes([0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x43, tamano]))
+        self._buffer.extend(b"\x1d(k\x03\x00\x31\x45\x31")
+        self._buffer.extend(
+            bytes([0x1D, 0x28, 0x6B, p_l, p_h, 0x31, 0x50, 0x30]) + datos
+        )
+        self._buffer.extend(b"\x1d(k\x03\x00\x31\x51\x30")
+        self._buffer.extend(b"\n\x1ba\x00")
+        self._tiene_datos = True
+
     def cut(self) -> None:
         """Agrega el comando ESC/POS de avance y corte de papel y despacha el trabajo al Spooler."""
         self._buffer.extend(self._GS_CORTE_PARCIAL)
@@ -1006,6 +1177,19 @@ class ImpresoraTermicaEscpos:
         try:
             for doc in comprobantes_a_emitir:
                 dispositivo.text(doc.texto)
+                if doc.qr_url:
+                    imprimir_qr = getattr(dispositivo, "qr", None)
+                    if callable(imprimir_qr):
+                        try:
+                            imprimir_qr(doc.qr_url, size=4, native=True)
+                        except TypeError:
+                            imprimir_qr(doc.qr_url)
+                        except Exception as exc_qr:
+                            logger.warning(
+                                "No se pudo imprimir el codigo QR nativo en la impresora (%s); "
+                                "se continua con el resto del comprobante.",
+                                exc_qr,
+                            )
                 dispositivo.cut()
                 logger.info(
                     "Comprobante impreso en impresora termica (tipo=%s, nro=%d, venta_id=%s).",
@@ -1116,12 +1300,13 @@ def generar_vista_previa_ticket(
         formateador._dos_columnas("CUIT:", datos_comercio.cuit),
         formateador._ajustar_linea(f"Domicilio: {datos_comercio.domicilio}"),
         formateador._ajustar_linea(f"Cond. IVA: {datos_comercio.condicion_iva}"),
+        *formateador._bloque_emisor_fiscal(),
         sep_simple,
         formateador._centrar("TICKET DE VENTA (EJEMPLO)"),
         sep_simple,
-        formateador._dos_columnas("Ticket Nro:", "0001-00000042"),
+        formateador._dos_columnas("Ticket Nro:", "00001-00000042"),
         formateador._dos_columnas("Fecha:", "08/11/2026 15:30:00"),
-        formateador._dos_columnas("Receptor:", "Consumidor Final"),
+        formateador._centrar("A CONSUMIDOR FINAL"),
         sep_simple,
         formateador._ajustar_linea("REM-001 Remera Estampada (M)"),
         formateador._dos_columnas("  2 x $ 15.000,00", "$ 30.000,00"),
@@ -1133,8 +1318,10 @@ def generar_vista_previa_ticket(
         formateador._ajustar_linea("Medios de pago:"),
         formateador._dos_columnas("  Efectivo", "$ 30.000,00"),
         formateador._dos_columnas("  Tarjeta Débito", "$ 45.000,00"),
-        sep_simple,
     ]
+    if datos_comercio.condicion_iva.strip() == "IVA Responsable Inscripto":
+        lineas.extend(formateador._bloque_transparencia_fiscal(Decimal("75000.00")))
+    lineas.append(sep_simple)
     for fragmento in formateador._dividir_texto(datos_comercio.leyenda_pie):
         lineas.append(formateador._centrar(fragmento))
     lineas.append(sep_doble)

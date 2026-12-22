@@ -237,6 +237,8 @@ class DobleGestionVentas:
         condicion_iva: str,
         leyenda_pie: str,
         ancho_columnas: int = 48,
+        ingresos_brutos: str = "",
+        inicio_actividades: str = "",
     ) -> str:
         from logica.ventas.impresion import DatosComercioImpresion, generar_vista_previa_ticket
 
@@ -248,6 +250,8 @@ class DobleGestionVentas:
             condicion_iva=condicion_iva,
             leyenda_pie=leyenda_pie,
             ancho_columnas=ancho_columnas,
+            ingresos_brutos=ingresos_brutos,
+            inicio_actividades=inicio_actividades,
         )
         return generar_vista_previa_ticket(datos)
 
@@ -285,6 +289,8 @@ class DobleGestionVentas:
         condicion_iva: str,
         leyenda_pie: str,
         ancho_columnas: int = 48,
+        ingresos_brutos: str = "",
+        inicio_actividades: str = "",
         windows_nombre: str | None = None,
         id_vendor: int | None = None,
         id_product: int | None = None,
@@ -301,6 +307,8 @@ class DobleGestionVentas:
             condicion_iva,
             leyenda_pie,
             ancho_columnas,
+            ingresos_brutos,
+            inicio_actividades,
             id_vendor,
             id_product,
             in_ep,
@@ -477,6 +485,8 @@ def test_pantalla_datos_negocio_edicion_y_guardado(
     monkeypatch.delenv("COMERCIO_NOMBRE", raising=False)
     monkeypatch.delenv("COMERCIO_RAZON_SOCIAL", raising=False)
     monkeypatch.delenv("COMERCIO_CUIT", raising=False)
+    monkeypatch.delenv("COMERCIO_INGRESOS_BRUTOS", raising=False)
+    monkeypatch.delenv("COMERCIO_INICIO_ACTIVIDADES", raising=False)
     monkeypatch.delenv("COMERCIO_DOMICILIO", raising=False)
     monkeypatch.delenv("COMERCIO_CONDICION_IVA", raising=False)
     monkeypatch.delenv("COMERCIO_LEYENDA_PIE", raising=False)
@@ -492,6 +502,8 @@ def test_pantalla_datos_negocio_edicion_y_guardado(
         "COMERCIO_NOMBRE=BOUTIQUE CENTRAL\n"
         "COMERCIO_RAZON_SOCIAL=Boutique Central S.A.\n"
         "COMERCIO_CUIT=30-71234567-9\n"
+        "COMERCIO_INGRESOS_BRUTOS=30-71234567-9\n"
+        "COMERCIO_INICIO_ACTIVIDADES=01/03/2020\n"
         "COMERCIO_DOMICILIO=Av. Corrientes 1000\n"
         "COMERCIO_CONDICION_IVA=IVA Responsable Inscripto\n"
         "COMERCIO_LEYENDA_PIE=Gracias por elegirnos\n"
@@ -533,6 +545,8 @@ def test_pantalla_datos_negocio_edicion_y_guardado(
     assert pantalla.campo_nombre_fantasia.text() == "BOUTIQUE CENTRAL"
     assert pantalla.campo_razon_social.text() == "Boutique Central S.A."
     assert pantalla.campo_cuit_comercio.text() == "30-71234567-9"
+    assert pantalla.campo_ingresos_brutos.text() == "30-71234567-9"
+    assert pantalla.campo_inicio_actividades.text() == "01/03/2020"
     assert pantalla.campo_domicilio.text() == "Av. Corrientes 1000"
     assert pantalla.combo_condicion_iva.currentText() == "IVA Responsable Inscripto"
     assert pantalla.campo_leyenda_pie.text() == "Gracias por elegirnos"
@@ -543,12 +557,21 @@ def test_pantalla_datos_negocio_edicion_y_guardado(
     assert "BOUTIQUE CENTRAL" in texto_preview
     assert "Boutique Central S.A." in texto_preview
     assert "30-71234567-9" in texto_preview
+    assert "Ing. Brutos:" in texto_preview
+    assert "INICIO DE ACTIVIDADES:" in texto_preview
+    assert "01/03/2020" in texto_preview
+    assert "00001-00000042" in texto_preview
+    assert "A CONSUMIDOR FINAL" in texto_preview
+    assert "Ley 27.743" in texto_preview
+    assert "IVA Contenido:" in texto_preview
     assert "Gracias por elegirnos" in texto_preview
 
     # 4. Modificar interactivamente los campos y comprobar actualizacion en vivo
     pantalla.campo_nombre_fantasia.setText("MODA URBANA SHOP")
     pantalla.campo_razon_social.setText("Moda Urbana S.R.L.")
     pantalla.campo_cuit_comercio.setText("20334445556")
+    pantalla.campo_ingresos_brutos.setText("901-123456-7")
+    pantalla.campo_inicio_actividades.setText("15/06/2021")
     pantalla.campo_domicilio.setText("Peatonal Florida 500")
     pantalla.combo_condicion_iva.setCurrentText("Responsable Monotributo")
     pantalla.campo_leyenda_pie.setText("Cambios dentro de los 15 dias")
@@ -582,6 +605,8 @@ def test_pantalla_datos_negocio_edicion_y_guardado(
     assert "COMERCIO_NOMBRE=MODA URBANA SHOP" in contenido_guardado
     assert "COMERCIO_RAZON_SOCIAL=Moda Urbana S.R.L." in contenido_guardado
     assert "COMERCIO_CUIT=20-33444555-6" in contenido_guardado
+    assert "COMERCIO_INGRESOS_BRUTOS=901-123456-7" in contenido_guardado
+    assert "COMERCIO_INICIO_ACTIVIDADES=15/06/2021" in contenido_guardado
     assert "COMERCIO_DOMICILIO=Peatonal Florida 500" in contenido_guardado
     assert "COMERCIO_CONDICION_IVA=Responsable Monotributo" in contenido_guardado
     assert "COMERCIO_LEYENDA_PIE=Cambios dentro de los 15 dias" in contenido_guardado
@@ -593,6 +618,8 @@ def test_pantalla_datos_negocio_edicion_y_guardado(
     assert contexto.configuracion is not None
     assert contexto.configuracion.comercio_nombre == "MODA URBANA SHOP"
     assert contexto.configuracion.comercio_razon_social == "Moda Urbana S.R.L."
+    assert contexto.configuracion.comercio_ingresos_brutos == "901-123456-7"
+    assert contexto.configuracion.comercio_inicio_actividades == "15/06/2021"
     assert contexto.configuracion.impresora_ancho_columnas == 40
     assert contexto.configuracion.impresora_usb_id_vendor == 0x04B8
     assert contexto.configuracion.impresora_usb_id_product == 0x0E15

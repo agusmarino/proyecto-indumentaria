@@ -33,7 +33,7 @@ ARCA_RUTA_CERTIFICADO=certificados/homologacion.crt
 ARCA_RUTA_CLAVE_PRIVADA=certificados/homologacion.key
 ARCA_URL_WSAA=https://wsaahomo.afip.gov.ar/ws/services/LoginCms
 ARCA_URL_WSFEV1=https://wswhomo.afip.gov.ar/wsfev1/service.asmx
-ARCA_MONTO_TOPE_SIN_IDENTIFICAR=344488.00
+ARCA_MONTO_TOPE_SIN_IDENTIFICAR=10000000.00
 ```
 
 ---

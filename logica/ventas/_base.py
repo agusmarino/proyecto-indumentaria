@@ -167,6 +167,8 @@ class _BaseServicioVentas:
         condicion_iva: str,
         leyenda_pie: str,
         ancho_columnas: int = 48,
+        ingresos_brutos: str = "",
+        inicio_actividades: str = "",
     ) -> str:
         """Genera una vista previa del ticket termico con los datos comerciales ingresados."""
         from logica.ventas.impresion import (
@@ -182,6 +184,8 @@ class _BaseServicioVentas:
             condicion_iva=condicion_iva,
             leyenda_pie=leyenda_pie,
             ancho_columnas=ancho_columnas,
+            ingresos_brutos=ingresos_brutos,
+            inicio_actividades=inicio_actividades,
         )
         return generar_vista_previa_ticket(datos_comercio)
 
@@ -302,6 +306,8 @@ class _BaseServicioVentas:
         condicion_iva: str,
         leyenda_pie: str,
         ancho_columnas: int = 48,
+        ingresos_brutos: str = "",
+        inicio_actividades: str = "",
         windows_nombre: str | None = None,
         id_vendor: int | None = None,
         id_product: int | None = None,
@@ -332,6 +338,8 @@ class _BaseServicioVentas:
             condicion_iva=condicion_iva,
             leyenda_pie=leyenda_pie,
             ancho_columnas=ancho_columnas,
+            ingresos_brutos=ingresos_brutos,
+            inicio_actividades=inicio_actividades,
         )
         texto_prueba = generar_vista_previa_ticket(datos_comercio)
 
@@ -954,6 +962,8 @@ class _BaseServicioVentas:
             ),
             emitido_en=comp_principal.emitido_en,
             comprobante_asociado_id=comp_principal.comprobante_asociado_id,
+            doc_tipo_receptor=comp_principal.doc_tipo_receptor,
+            doc_nro_receptor=comp_principal.doc_nro_receptor,
         )
 
         notas_credito = [
@@ -977,6 +987,8 @@ class _BaseServicioVentas:
                 ),
                 emitido_en=ultima_nc.emitido_en,
                 comprobante_asociado_id=ultima_nc.comprobante_asociado_id,
+                doc_tipo_receptor=ultima_nc.doc_tipo_receptor,
+                doc_nro_receptor=ultima_nc.doc_nro_receptor,
             )
 
         subtotal_venta = entidad_venta.subtotal.quantize(CUANTIZACION_MONEDA)

@@ -481,6 +481,8 @@ El archivo `.env` controla el comportamiento de la base de datos, el módulo fis
 | `COMERCIO_CUIT` | CUIT con guiones | `30-00000000-0` | CUIT del comercio emisor. |
 | `COMERCIO_DOMICILIO` | Texto | `Local Comercial` | Dirección física del punto de venta. |
 | `COMERCIO_CONDICION_IVA` | Texto | `IVA Responsable Inscripto` | Condición ante el Impuesto al Valor Agregado. |
+| `COMERCIO_INGRESOS_BRUTOS` | Texto | *(Vacío)* | N° de inscripción en Ingresos Brutos (o `No Contribuyente`) para Factura B / NC B. |
+| `COMERCIO_INICIO_ACTIVIDADES` | Fecha texto | *(Vacío)* | Fecha de inicio de actividades (`DD/MM/AAAA`) exigida por RG 1415 en comprobantes fiscales. |
 | `COMERCIO_LEYENDA_PIE` | Texto | *(Leyenda estándar)* | Mensaje impreso al pie de los comprobantes. |
 | `ARCA_ENTORNO` | `homologacion` \| `produccion` | `homologacion` | Entorno de ARCA. `produccion` requiere además `ARCA_HABILITAR_PRODUCCION=true`. |
 | `ARCA_HABILITAR_PRODUCCION` | `true` \| `false` | `false` | Habilitación explícita requerida para operar en `ARCA_ENTORNO=produccion`. |
@@ -490,7 +492,7 @@ El archivo `.env` controla el comportamiento de la base de datos, el módulo fis
 | `ARCA_RUTA_CLAVE_PRIVADA` | Ruta a `.key` | Ninguno | Clave privada RSA correspondiente al certificado. |
 | `ARCA_URL_WSAA` | URL HTTPS | *Según entorno* | Endpoint del Web Service de Autenticación de ARCA. |
 | `ARCA_URL_WSFEV1` | URL HTTPS | *Según entorno* | Endpoint del Web Service de Factura Electrónica v1. |
-| `ARCA_MONTO_TOPE_SIN_IDENTIFICAR` | Decimal | Ninguno *(sin tope)* | Límite a partir del cual ARCA exige DNI/CUIT del comprador (ej. `344488.00`). |
+| `ARCA_MONTO_TOPE_SIN_IDENTIFICAR` | Decimal | Ninguno *(sin tope)* | Límite a partir del cual ARCA exige DNI/CUIT del comprador (`10000000.00` según RG 5700/2025). |
 | `IMPRESORA_USB_ID_VENDOR` | Hexadecimal / Entero | Ninguno *(en Win: `0x0483`)* | Vendor ID de la impresora térmica USB (ej. `0x0483` SPRT / `0x04b8` Epson). |
 | `IMPRESORA_USB_ID_PRODUCT` | Hexadecimal / Entero | Ninguno *(en Win: `0x5720`)* | Product ID de la impresora térmica USB (ej. `0x5720` SPRT / `0x0e15` Epson). |
 | `IMPRESORA_USB_IN_EP` | Hexadecimal / Entero | `0x82` *(en Win: `0x81`)* | Endpoint USB de entrada. |

@@ -150,6 +150,8 @@ class _AnulacionesMixin(_BaseServicioVentas):
                     cae=cae_nc,
                     vencimiento_cae=comprobante_nc_arca.vencimiento_cae,
                     importe_total=importe_nc,
+                    doc_tipo_receptor=comprobante_nc_arca.doc_tipo,
+                    doc_nro_receptor=comprobante_nc_arca.doc_nro,
                     comprobante_asociado_id=datos_venta_previa.comprobante.id,
                     emitido_en=comprobante_nc_arca.emitido_en,
                 )
@@ -169,6 +171,8 @@ class _AnulacionesMixin(_BaseServicioVentas):
                     ),
                     emitido_en=entidad_nc.emitido_en,
                     comprobante_asociado_id=entidad_nc.comprobante_asociado_id,
+                    doc_tipo_receptor=entidad_nc.doc_tipo_receptor,
+                    doc_nro_receptor=entidad_nc.doc_nro_receptor,
                 )
 
             sesion.flush()

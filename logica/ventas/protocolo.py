@@ -498,6 +498,8 @@ class GestionVentas(Protocol):
         condicion_iva: str,
         leyenda_pie: str,
         ancho_columnas: int = 48,
+        ingresos_brutos: str = "",
+        inicio_actividades: str = "",
     ) -> str:
         """Genera una vista previa del ticket termico con los datos comerciales ingresados."""
         ...
@@ -546,6 +548,8 @@ class GestionVentas(Protocol):
         condicion_iva: str,
         leyenda_pie: str,
         ancho_columnas: int = 48,
+        ingresos_brutos: str = "",
+        inicio_actividades: str = "",
         windows_nombre: str | None = None,
         id_vendor: int | None = None,
         id_product: int | None = None,

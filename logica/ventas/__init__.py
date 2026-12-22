@@ -45,6 +45,7 @@ from logica.ventas.modelos import (
 )
 from logica.ventas.impresion import (
     ANCHO_TERMICO_80MM,
+    URL_QR_ARCA,
     ComprobanteFormateado,
     DatosComercioImpresion,
     DispositivoEscpos,
@@ -56,6 +57,7 @@ from logica.ventas.impresion import (
     crear_dispositivo_usb_escpos,
     crear_dispositivo_windows_escpos,
     crear_proveedor_impresion_desde_configuracion,
+    generar_url_qr_arca,
     generar_vista_previa_ticket,
     listar_impresoras_windows,
     obtener_impresora_predeterminada_windows,
@@ -118,10 +120,12 @@ __all__ = [
     "MEDIOS_PAGO_VENTA_MVP",
     "ServicioVentas",
     "TipoComprobanteVenta",
+    "URL_QR_ARCA",
     "crear_dispositivo_red_escpos",
     "crear_dispositivo_usb_escpos",
     "crear_dispositivo_windows_escpos",
     "crear_proveedor_impresion_desde_configuracion",
+    "generar_url_qr_arca",
     "generar_vista_previa_ticket",
     "listar_impresoras_windows",
     "obtener_impresora_predeterminada_windows",
