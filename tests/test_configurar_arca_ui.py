@@ -647,3 +647,168 @@ def test_pantalla_datos_negocio_impresora_red_y_cambio_modo(
     assert pantalla_recargada.ejecutar_guardado_datos_negocio() is True
     assert contexto.configuracion.impresora_modo == ModoImpresion.SIMULACION
     assert "IMPRESORA_MODO=simulacion" in archivo_env.read_text(encoding="utf-8")
+
+
+def test_guardar_valores_env_limpia_bom_utf8(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verifica que guardar_valores_env maneje archivos .env con BOM UTF-8 (PowerShell 5.1) sin corromper claves."""
+    monkeypatch.delenv("MODO_BD", raising=False)
+    monkeypatch.delenv("IMPRESORA_MODO", raising=False)
+
+    archivo_env = tmp_path / ".env"
+    archivo_env.write_bytes(
+        b"\xef\xbb\xbfMODO_BD=local\nIMPRESORA_MODO=usb\n"
+    )
+
+    guardar_valores_env(
+        {"MODO_BD": "nube", "IMPRESORA_MODO": "red"},
+        ruta_env=archivo_env,
+    )
+
+    crudo = archivo_env.read_bytes()
+    assert not crudo.startswith(b"\xef\xbb\xbf")
+    texto = crudo.decode("utf-8")
+    assert "MODO_BD=nube" in texto
+    assert "IMPRESORA_MODO=red" in texto
+
+
+def test_pantalla_arca_preserva_produccion_y_valida_certificados_e_iva(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verifica que la UI soporte ARCA Produccion sin pisarlo, exija certificados y advierta por Monotributo."""
+    _ = qapp
+    from uuid import uuid4
+    from configuracion import ENTORNO_ARCA_HOMOLOGACION, ENTORNO_ARCA_PRODUCCION
+
+    for var in (
+        "ARCA_CUIT",
+        "ARCA_PUNTO_VENTA",
+        "ARCA_ENTORNO",
+        "ARCA_HABILITAR_PRODUCCION",
+        "ARCA_RUTA_CERTIFICADO",
+        "ARCA_RUTA_CLAVE_PRIVADA",
+        "COMERCIO_CONDICION_IVA",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    dir_datos = tmp_path / "datos_prod"
+    dir_datos.mkdir()
+    monkeypatch.setenv("INDUMENTARIA_DATOS_DIR", str(dir_datos))
+
+    ruta_cert, ruta_key = _generar_par_certificados(tmp_path)
+    archivo_env = dir_datos / ".env"
+    archivo_env.write_text(
+        "MODO_BD=local\n"
+        "URL_BD_LOCAL=postgresql+psycopg://user:pass@localhost:5432/bd_local\n"
+        "ARCA_CUIT=20304050609\n"
+        "ARCA_PUNTO_VENTA=4\n"
+        "ARCA_ENTORNO=produccion\n"
+        "ARCA_HABILITAR_PRODUCCION=true\n"
+        f"ARCA_RUTA_CERTIFICADO={ruta_cert}\n"
+        f"ARCA_RUTA_CLAVE_PRIVADA={ruta_key}\n"
+        "COMERCIO_CONDICION_IVA=IVA Responsable Inscripto\n",
+        encoding="utf-8",
+    )
+
+    admin = DatosUsuario(
+        id=uuid4(),
+        identificador="admin",
+        nombre="Administrador",
+        rol=RolUsuario.ADMINISTRADOR,
+        activo=True,
+        creado_en=datetime.now(tz=ZONA_HORARIA),
+    )
+
+    cfg_inicial = cargar_configuracion(ruta_env=archivo_env)
+    doble_ventas = DobleGestionVentas()
+    contexto = ContextoServiciosUI(
+        gestion_usuarios=DobleGestionUsuarios(es_admin=True),  # type: ignore[arg-type]
+        gestion_catalogo=None,  # type: ignore[arg-type]
+        gestion_stock=None,  # type: ignore[arg-type]
+        gestion_caja=None,  # type: ignore[arg-type]
+        gestion_ventas=doble_ventas,  # type: ignore[arg-type]
+        consulta_informes=None,  # type: ignore[arg-type]
+        configuracion=cfg_inicial,
+        ruta_env=archivo_env,
+    )
+
+    pantalla = PantallaConfigurarARCA(contexto, admin)
+
+    # 1. El combo carga produccion y esta habilitado
+    assert pantalla.combo_entorno.isEnabled() is True
+    assert pantalla.combo_entorno.currentData() == ENTORNO_ARCA_PRODUCCION
+    assert pantalla.etiqueta_aviso_produccion.isHidden() is False
+    assert pantalla.etiqueta_aviso_condicion_iva.isHidden() is True
+
+    # 2. Al guardar en produccion con certificados y RI conserva produccion y habilitacion
+    assert pantalla.ejecutar_guardado_configuracion() is True
+    contenido_env = archivo_env.read_text(encoding="utf-8")
+    assert "ARCA_ENTORNO=produccion" in contenido_env
+    assert "ARCA_HABILITAR_PRODUCCION=true" in contenido_env
+
+    # 3. En produccion sin certificados se rechaza el guardado
+    pantalla.campo_cert.clear()
+    assert pantalla.ejecutar_guardado_configuracion() is False
+    assert "certificado digital" in pantalla.ultimo_error.lower()
+
+    # 4. Con Monotributo muestra aviso fiscal y bloquea guardar ARCA en produccion
+    pantalla.campo_cert.setText(str(ruta_cert))
+    pantalla.combo_condicion_iva.setCurrentText("Responsable Monotributo")
+    assert pantalla.etiqueta_aviso_condicion_iva.isHidden() is False
+    assert pantalla.ejecutar_guardado_configuracion() is False
+    assert "Responsable Inscripto" in pantalla.ultimo_error
+
+    # 5. Al volver a homologacion guarda ARCA_HABILITAR_PRODUCCION=false
+    idx_homo = pantalla.combo_entorno.findData(ENTORNO_ARCA_HOMOLOGACION)
+    pantalla.combo_entorno.setCurrentIndex(idx_homo)
+    assert pantalla.ejecutar_guardado_configuracion() is True
+    contenido_homo = archivo_env.read_text(encoding="utf-8")
+    assert "ARCA_ENTORNO=homologacion" in contenido_homo
+    assert "ARCA_HABILITAR_PRODUCCION=false" in contenido_homo
+
+
+def test_pantalla_configurar_respaldo_bd_en_ui(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verifica el boton de respaldo manual de PostgreSQL local en la pantalla de configuracion."""
+    _ = qapp
+    from uuid import uuid4
+    import ui.pantalla_configurar_arca as modulo_pantalla
+
+    dir_datos = tmp_path / "datos_respaldo"
+    dir_datos.mkdir()
+    archivo_env = dir_datos / ".env"
+    archivo_env.write_text(
+        "MODO_BD=local\nURL_BD_LOCAL=postgresql+psycopg://postgres:clave@localhost:5432/indumentaria_local\n",
+        encoding="utf-8",
+    )
+    respaldo_falso = dir_datos / "backups" / "respaldo_indumentaria_local_20261222.dump"
+    monkeypatch.setattr(
+        modulo_pantalla,
+        "crear_respaldo_base_datos",
+        lambda _url: respaldo_falso,
+    )
+
+    admin = DatosUsuario(
+        id=uuid4(),
+        identificador="admin",
+        nombre="Administrador",
+        rol=RolUsuario.ADMINISTRADOR,
+        activo=True,
+        creado_en=datetime.now(tz=ZONA_HORARIA),
+    )
+    contexto = ContextoServiciosUI(
+        gestion_usuarios=DobleGestionUsuarios(es_admin=True),  # type: ignore[arg-type]
+        gestion_catalogo=None,  # type: ignore[arg-type]
+        gestion_stock=None,  # type: ignore[arg-type]
+        gestion_caja=None,  # type: ignore[arg-type]
+        gestion_ventas=DobleGestionVentas(),  # type: ignore[arg-type]
+        consulta_informes=None,  # type: ignore[arg-type]
+        configuracion=cargar_configuracion(ruta_env=archivo_env),
+        ruta_env=archivo_env,
+    )
+    pantalla = PantallaConfigurarARCA(contexto, admin)
+    exito, mensaje = pantalla.ejecutar_respaldo_bd()
+    assert exito is True
+    assert str(respaldo_falso) in mensaje

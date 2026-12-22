@@ -1037,11 +1037,17 @@ class PantallaRealizarVenta(QWidget):
 
         comp = venta_confirmada.comprobante
         detalle_cae = f" | CAE: {comp.cae}" if comp.cae else ""
-        self._mostrar_exito(
+        mensaje_base = (
             f"Venta confirmada exitosamente (Comprobante #{comp.numero_comprobante} "
             f"- {ETIQUETAS_TIPO_COMPROBANTE.get(str(comp.tipo_comprobante), str(comp.tipo_comprobante))}"
             f"{detalle_cae} | Total: {formatear_moneda(venta_confirmada.total)})."
         )
+        if venta_confirmada.advertencia_impresion:
+            self._mostrar_advertencia(
+                f"{mensaje_base} ⚠️ ATENCIÓN — {venta_confirmada.advertencia_impresion}"
+            )
+        else:
+            self._mostrar_exito(mensaje_base)
         self.venta_confirmada.emit(venta_confirmada)
         return venta_confirmada
 
@@ -1245,3 +1251,10 @@ class PantallaRealizarVenta(QWidget):
         self.ultimo_error = ""
         self.ultimo_mensaje = mensaje
         mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=False)
+
+    def _mostrar_advertencia(self, mensaje: str) -> None:
+        self.ultimo_error = ""
+        self.ultimo_mensaje = mensaje
+        mostrar_mensaje_estado(
+            self.etiqueta_estado, mensaje, es_error=False, es_advertencia=True
+        )

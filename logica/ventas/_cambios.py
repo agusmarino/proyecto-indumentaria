@@ -1,6 +1,7 @@
 """Mixin de cambios de mercaderia (CU 6.2) para ServicioVentas."""
 
 from collections.abc import Sequence
+from dataclasses import replace
 from decimal import Decimal
 import logging
 import uuid
@@ -653,9 +654,13 @@ class _CambiosMixin(_BaseServicioVentas):
         self._cambios_en_curso.pop(cambio_id, None)
         self._gestion_caja.registrar_fin_operacion()
 
-        self._imprimir_comprobante_seguro(
+        advertencia_imp = self._imprimir_comprobante_seguro(
             datos_cambio.venta_nueva.comprobante, datos_cambio.venta_nueva
         )
+        if advertencia_imp is not None:
+            datos_cambio = replace(
+                datos_cambio, advertencia_impresion=advertencia_imp
+            )
 
         logger.info(
             "Cambio confirmado (cambio_id=%s, venta_nueva_id=%s, prenda_devuelta=%s, saldo_a_favor=%s, diferencia=%s, nc_cae=%s, comprobante_nuevo=%s #%d) por actor_id=%s.",

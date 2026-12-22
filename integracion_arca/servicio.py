@@ -613,6 +613,67 @@ def probar_conexion_arca(
         )
 
 
+class _ServiciosWebARCADesconfigurado:
+    """Proveedor seguro que bloquea la emision fiscal cuando ARCA en produccion no tiene credenciales validas."""
+
+    def __init__(self, motivo: str, entorno: str = ENTORNO_ARCA_PRODUCCION) -> None:
+        self._motivo = motivo
+        self._entorno = entorno
+
+    @property
+    def entorno(self) -> str:
+        """Devuelve el entorno configurado."""
+        return self._entorno
+
+    def autenticar(self, servicio: str = "wsfe") -> CredencialesWSAA:
+        _ = servicio
+        raise ErrorConfiguracionARCA(self._motivo)
+
+    def obtener_ultimo_comprobante_autorizado(
+        self,
+        *,
+        credenciales: CredencialesWSAA,
+        punto_venta: int,
+        codigo_tipo_comprobante: int,
+    ) -> int:
+        _ = (credenciales, punto_venta, codigo_tipo_comprobante)
+        raise ErrorConfiguracionARCA(self._motivo)
+
+    def solicitar_cae(
+        self,
+        *,
+        credenciales: CredencialesWSAA,
+        punto_venta: int,
+        codigo_tipo_comprobante: int,
+        numero_comprobante: int,
+        fecha_comprobante: date,
+        importe_total: Decimal,
+        importe_neto: Decimal,
+        importe_iva: Decimal,
+        alicuota_iva_id: int,
+        doc_tipo: int,
+        doc_nro: int,
+        condicion_iva_receptor_id: int,
+        comprobante_asociado: ComprobanteAsociadoARCA | None = None,
+    ) -> ComprobanteEmitidoARCA:
+        _ = (
+            credenciales,
+            punto_venta,
+            codigo_tipo_comprobante,
+            numero_comprobante,
+            fecha_comprobante,
+            importe_total,
+            importe_neto,
+            importe_iva,
+            alicuota_iva_id,
+            doc_tipo,
+            doc_nro,
+            condicion_iva_receptor_id,
+            comprobante_asociado,
+        )
+        raise ErrorConfiguracionARCA(self._motivo)
+
+
 def crear_emision_comprobantes_desde_configuracion(
     configuracion: Configuracion,
 ) -> ServicioEmisionComprobantes:
@@ -655,6 +716,28 @@ def crear_emision_comprobantes_desde_configuracion(
             configuracion.arca_entorno,
             punto_venta,
         )
+    elif configuracion.arca_entorno == ENTORNO_ARCA_PRODUCCION:
+        faltantes: list[str] = []
+        if not configuracion.arca_cuit:
+            faltantes.append("CUIT (ARCA_CUIT)")
+        if not cert_existe:
+            faltantes.append(
+                f"certificado digital ({configuracion.arca_ruta_certificado or 'ARCA_RUTA_CERTIFICADO'})"
+            )
+        if not key_existe:
+            faltantes.append(
+                f"clave privada ({configuracion.arca_ruta_clave_privada or 'ARCA_RUTA_CLAVE_PRIVADA'})"
+            )
+        detalle_faltantes = ", ".join(faltantes)
+        motivo = (
+            "ARCA está configurado en PRODUCCIÓN pero faltan credenciales o archivos válidos: "
+            f"{detalle_faltantes}. No se permite emitir comprobantes fiscales simulados en producción; "
+            "verifique los certificados en Configuración del Sistema."
+        )
+        servicios_web = _ServiciosWebARCADesconfigurado(
+            motivo=motivo, entorno=ENTORNO_ARCA_PRODUCCION
+        )
+        logger.error(motivo)
     else:
         cuit_simulado = (
             "".join(c for c in (configuracion.arca_cuit or "") if c.isdigit())

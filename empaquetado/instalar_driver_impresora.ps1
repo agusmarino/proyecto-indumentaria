@@ -13,7 +13,8 @@ param(
     [string]$ProductId = "0x5720",
     [string]$NombreDispositivo = "SPRT Printer",
     [string]$DirectorioDatos = "C:\ProgramData\SistemaIndumentaria",
-    [switch]$Silencioso = $false
+    [switch]$Silencioso = $false,
+    [switch]$ForzarEnv = $false
 )
 
 $ErrorActionPreference = "Stop"
@@ -27,6 +28,9 @@ if (-not $EsAdmin) {
     $ArgumentosElevados = "-ExecutionPolicy Bypass -File `"$PSCommandPath`" -VendorId `"$VendorId`" -ProductId `"$ProductId`" -NombreDispositivo `"$NombreDispositivo`" -DirectorioDatos `"$DirectorioDatos`""
     if ($Silencioso) {
         $ArgumentosElevados += " -Silencioso"
+    }
+    if ($ForzarEnv) {
+        $ArgumentosElevados += " -ForzarEnv"
     }
     Start-Process -FilePath "powershell.exe" -ArgumentList $ArgumentosElevados -Verb RunAs
     exit 0
@@ -126,50 +130,72 @@ driver = "WinUSB"
     }
 }
 
-# 4. Asegurar configuracion en .env de la aplicacion
+# 4. Asegurar configuracion en .env de la aplicacion (sin sobrescribir red ni otro modelo USB salvo -ForzarEnv)
 $RutaEnv = Join-Path $DirectorioDatos ".env"
 if (Test-Path $RutaEnv) {
-    Write-Host "==> Actualizando configuracion de impresora en '$RutaEnv'..." -ForegroundColor Cyan
-    $Lineas = Get-Content $RutaEnv
-    $NuevasLineas = @()
-    $ValoresImpresora = [ordered]@{
-        "IMPRESORA_MODO"           = "usb"
-        "IMPRESORA_USB_ID_VENDOR"  = $VendorId
-        "IMPRESORA_USB_ID_PRODUCT" = $ProductId
-        "IMPRESORA_USB_IN_EP"      = "0x81"
-        "IMPRESORA_USB_OUT_EP"     = "0x01"
-        "IMPRESORA_ANCHO_COLUMNAS" = "48"
-    }
-    $ClavesEncontradas = @{}
-
+    $Lineas = Get-Content -Path $RutaEnv -Encoding UTF8
+    $ModoActual = ""
+    $VendorActual = ""
+    $ProductActual = ""
     foreach ($Linea in $Lineas) {
-        $Reemplazada = $false
-        foreach ($Clave in $ValoresImpresora.Keys) {
-            if ($Linea -match "^${Clave}=") {
-                $NuevasLineas += "${Clave}=$($ValoresImpresora[$Clave])"
-                $ClavesEncontradas[$Clave] = $true
-                $Reemplazada = $true
-                break
+        if ($Linea -match "^IMPRESORA_MODO=(.*)$") { $ModoActual = $Matches[1].Trim().ToLower() }
+        if ($Linea -match "^IMPRESORA_USB_ID_VENDOR=(.*)$") { $VendorActual = $Matches[1].Trim().ToLower() }
+        if ($Linea -match "^IMPRESORA_USB_ID_PRODUCT=(.*)$") { $ProductActual = $Matches[1].Trim().ToLower() }
+    }
+
+    $TieneConfigPersonalizada = (
+        $ModoActual -eq "red" -or
+        ($ModoActual -eq "usb" -and $VendorActual -ne "" -and $VendorActual -ne $VendorId.ToLower()) -or
+        ($ModoActual -eq "usb" -and $ProductActual -ne "" -and $ProductActual -ne $ProductId.ToLower())
+    )
+
+    if ($TieneConfigPersonalizada -and -not $ForzarEnv) {
+        Write-Host "[INFO] Se detecto una configuracion de impresora personalizada en '$RutaEnv' (modo='$ModoActual', vendor='$VendorActual', product='$ProductActual')." -ForegroundColor Yellow
+        Write-Host "       Se conserva sin cambios. Use -ForzarEnv si desea sobrescribirla con los valores SPRT." -ForegroundColor Yellow
+    } else {
+        Write-Host "==> Actualizando configuracion de impresora en '$RutaEnv'..." -ForegroundColor Cyan
+        $NuevasLineas = @()
+        $ValoresImpresora = [ordered]@{
+            "IMPRESORA_MODO"           = "usb"
+            "IMPRESORA_USB_ID_VENDOR"  = $VendorId
+            "IMPRESORA_USB_ID_PRODUCT" = $ProductId
+            "IMPRESORA_USB_IN_EP"      = "0x81"
+            "IMPRESORA_USB_OUT_EP"     = "0x01"
+            "IMPRESORA_ANCHO_COLUMNAS" = "48"
+        }
+        $ClavesEncontradas = @{}
+
+        foreach ($Linea in $Lineas) {
+            $Reemplazada = $false
+            foreach ($Clave in $ValoresImpresora.Keys) {
+                if ($Linea -match "^${Clave}=") {
+                    $NuevasLineas += "${Clave}=$($ValoresImpresora[$Clave])"
+                    $ClavesEncontradas[$Clave] = $true
+                    $Reemplazada = $true
+                    break
+                }
+            }
+            if (-not $Reemplazada) {
+                $NuevasLineas += $Linea
             }
         }
-        if (-not $Reemplazada) {
-            $NuevasLineas += $Linea
-        }
-    }
 
-    $Faltantes = @($ValoresImpresora.Keys | Where-Object { -not $ClavesEncontradas.ContainsKey($_) })
-    if ($Faltantes.Count -gt 0) {
-        if (-not $ClavesEncontradas.ContainsKey("IMPRESORA_USB_ID_VENDOR")) {
-            $NuevasLineas += ""
-            $NuevasLineas += "# Impresora termica USB"
+        $Faltantes = @($ValoresImpresora.Keys | Where-Object { -not $ClavesEncontradas.ContainsKey($_) })
+        if ($Faltantes.Count -gt 0) {
+            if (-not $ClavesEncontradas.ContainsKey("IMPRESORA_USB_ID_VENDOR")) {
+                $NuevasLineas += ""
+                $NuevasLineas += "# Impresora termica USB"
+            }
+            foreach ($Clave in $Faltantes) {
+                $NuevasLineas += "${Clave}=$($ValoresImpresora[$Clave])"
+            }
         }
-        foreach ($Clave in $Faltantes) {
-            $NuevasLineas += "${Clave}=$($ValoresImpresora[$Clave])"
-        }
-    }
 
-    Set-Content -Path $RutaEnv -Value $NuevasLineas -Encoding UTF8
-    Write-Host "[OK] Archivo .env configurado con exito." -ForegroundColor Green
+        # Escribir siempre UTF-8 sin BOM (compatible con PowerShell 5.1 en Windows 10 y python-dotenv)
+        $Utf8SinBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllLines($RutaEnv, [string[]]$NuevasLineas, $Utf8SinBom)
+        Write-Host "[OK] Archivo .env configurado con exito (UTF-8 sin BOM)." -ForegroundColor Green
+    }
 }
 
 Write-Host "==========================================================" -ForegroundColor Green

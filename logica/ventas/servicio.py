@@ -1,6 +1,7 @@
 """Implementacion del servicio de Ventas: Realizar una venta, Realizar un cambio, Anular una venta, Gestionar promociones, Registrar pago y Emitir comprobante fiscal (CU 6.1, 6.2, 6.10, 6.11 y 6.14)."""
 
 from collections.abc import Sequence
+from dataclasses import replace
 from decimal import Decimal, ROUND_HALF_UP
 import logging
 import uuid
@@ -542,7 +543,13 @@ class ServicioVentas(
         self._ventas_en_curso.pop(venta_id, None)
         self._gestion_caja.registrar_fin_operacion()
 
-        self._imprimir_comprobante_seguro(datos_venta.comprobante, datos_venta)
+        advertencia_imp = self._imprimir_comprobante_seguro(
+            datos_venta.comprobante, datos_venta
+        )
+        if advertencia_imp is not None:
+            datos_venta = replace(
+                datos_venta, advertencia_impresion=advertencia_imp
+            )
 
         logger.info(
             "Venta confirmada (venta_id=%s, jornada_id=%s, total=%s, comprobante=%s #%d, cae=%s) por actor_id=%s.",

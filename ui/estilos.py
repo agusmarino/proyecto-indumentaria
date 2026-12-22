@@ -131,6 +131,12 @@ QLabel#etiqueta_estado_arca {
     font-weight: 700;
 }
 
+QLabel#etiqueta_estado_arca[estado="error"] {
+    background-color: #FEF2F2;
+    color: #B91C1C;
+    border: 1.5px solid #FCA5A5;
+}
+
 QLabel#etiqueta_usuario_activo {
     background-color: #F8FAFC;
     color: #1E293B;
@@ -183,6 +189,14 @@ QLabel#etiqueta_estado_sistema {
     color: #16A34A;
     font-size: 12px;
     font-weight: 700;
+}
+
+QLabel#etiqueta_estado_sistema[estado="advertencia"] {
+    color: #B45309;
+}
+
+QLabel#etiqueta_estado_sistema[estado="error"] {
+    color: #B91C1C;
 }
 
 /* --- Tarjetas / Grupos (QGroupBox) --- */
@@ -505,6 +519,15 @@ ESTILO_MENSAJE_EXITO: str = (
     "font-weight: 700;"
 )
 
+ESTILO_MENSAJE_ADVERTENCIA: str = (
+    "background-color: #FFFBEB; "
+    "color: #92400E; "
+    "border: 1.5px solid #FCD34D; "
+    "border-radius: 8px; "
+    "padding: 8px 12px; "
+    "font-weight: 700;"
+)
+
 
 def aplicar_tema_aplicacion(destino: QWidget | QApplication | None = None) -> None:
     """Aplica la hoja de estilos clara moderna a la QApplication activa o a un widget raiz."""
@@ -547,9 +570,14 @@ def mostrar_mensaje_estado(
     mensaje: str,
     *,
     es_error: bool,
+    es_advertencia: bool = False,
 ) -> None:
-    """Muestra un mensaje de exito o error con formato de banner redondeado."""
-    etiqueta.setStyleSheet(
-        ESTILO_MENSAJE_ERROR if es_error else ESTILO_MENSAJE_EXITO
-    )
+    """Muestra un mensaje de exito, advertencia o error con formato de banner redondeado."""
+    if es_error:
+        estilo = ESTILO_MENSAJE_ERROR
+    elif es_advertencia:
+        estilo = ESTILO_MENSAJE_ADVERTENCIA
+    else:
+        estilo = ESTILO_MENSAJE_EXITO
+    etiqueta.setStyleSheet(estilo)
     etiqueta.setText(mensaje)

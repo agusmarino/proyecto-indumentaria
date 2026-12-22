@@ -955,3 +955,144 @@ def test_lector_codigos_hid_normalizacion_y_pantallas_ui(
     finally:
         bd_local.cerrar()
         revertir_migraciones(url_postgresql_impresion, "base")
+
+
+def test_advertencia_impresion_visible_en_ui_cuando_falla_impresora(
+    qapp: QApplication,
+) -> None:
+    """Verifica que una falla fisica de impresora se propague como advertencia visible en Venta, Cambio y Anulacion."""
+    _ = qapp
+    from uuid import uuid4
+    from configuracion import ZONA_HORARIA
+    from logica.usuarios import DatosUsuario, RolUsuario
+    from logica.ventas.modelos import (
+        DatosAnulacionVenta,
+        DatosCambio,
+        DatosPrendaDevuelta,
+    )
+    from ui.contexto import ContextoServiciosUI
+    from ui.estilos import ESTILO_MENSAJE_ADVERTENCIA
+    from ui.pantalla_anular_venta import PantallaAnularVenta
+    from ui.pantalla_cambio import PantallaRealizarCambio
+    from ui.pantalla_venta import PantallaRealizarVenta
+
+    doble_imp = DobleImpresion()
+    doble_imp.fallar_impresion = True
+    doble_imp.mensaje_falla = "Impresora sin papel"
+
+    servicio_minimo = ServicioVentas(
+        persistencia=None,  # type: ignore[arg-type]
+        gestion_usuarios=None,  # type: ignore[arg-type]
+        gestion_catalogo=None,  # type: ignore[arg-type]
+        gestion_stock=None,  # type: ignore[arg-type]
+        gestion_caja=None,  # type: ignore[arg-type]
+        impresion=doble_imp,
+    )
+
+    ahora = datetime.now(tz=ZONA_HORARIA)
+    venta_id = uuid4()
+    comp_id = uuid4()
+    comprobante = DatosComprobanteVenta(
+        id=comp_id,
+        venta_id=venta_id,
+        tipo_comprobante=TipoComprobanteVenta.TICKET_NO_FISCAL,
+        punto_venta=None,
+        numero_comprobante=42,
+        cae=None,
+        vencimiento_cae=None,
+        importe_total=Decimal("10000.00"),
+        emitido_en=ahora,
+    )
+    venta = DatosVenta(
+        id=venta_id,
+        jornada_id=uuid4(),
+        usuario_id=uuid4(),
+        fecha_hora=ahora,
+        subtotal_lista=Decimal("10000.00"),
+        descuento_total=Decimal("0.00"),
+        subtotal=Decimal("10000.00"),
+        recargo_total=Decimal("0.00"),
+        total=Decimal("10000.00"),
+        estado="completada",
+        items=(
+            DatosItemVenta(
+                codigo_producto="REM-1",
+                nombre="Remera",
+                talle="M",
+                cantidad=1,
+                precio_lista=Decimal("10000.00"),
+                precio_unitario=Decimal("10000.00"),
+                subtotal=Decimal("10000.00"),
+            ),
+        ),
+        pagos=(DatosPagoVenta(medio_pago=MedioPago.EFECTIVO, importe=Decimal("10000.00")),),
+        comprobante=comprobante,
+    )
+
+    aviso = servicio_minimo._imprimir_comprobante_seguro(comprobante, venta)
+    assert aviso is not None
+    assert "Impresora sin papel" in aviso
+    assert "#42" in aviso
+
+    class _DobleCatalogoVacio:
+        def consultar_productos(self, **_kwargs: object) -> list[object]:
+            return []
+
+    class _DobleVentasVacio:
+        def listar_promociones(self, **_kwargs: object) -> list[object]:
+            return []
+
+    contexto = ContextoServiciosUI(
+        gestion_usuarios=None,  # type: ignore[arg-type]
+        gestion_catalogo=_DobleCatalogoVacio(),  # type: ignore[arg-type]
+        gestion_stock=None,  # type: ignore[arg-type]
+        gestion_caja=None,  # type: ignore[arg-type]
+        gestion_ventas=_DobleVentasVacio(),  # type: ignore[arg-type]
+        consulta_informes=None,  # type: ignore[arg-type]
+    )
+    usuario = DatosUsuario(
+        id=uuid4(),
+        identificador="vendedor",
+        nombre="Vendedor",
+        rol=RolUsuario.VENDEDOR,
+        activo=True,
+        creado_en=ahora,
+    )
+
+    from dataclasses import replace
+
+    venta_con_aviso = replace(venta, advertencia_impresion=aviso)
+    pantalla_venta = PantallaRealizarVenta(contexto, usuario)
+    pantalla_venta._procesar_exito_confirmacion_venta(venta_con_aviso)
+    assert "Impresora sin papel" in pantalla_venta.ultimo_mensaje
+    assert pantalla_venta.etiqueta_estado.styleSheet() == ESTILO_MENSAJE_ADVERTENCIA
+
+    cambio_con_aviso = DatosCambio(
+        venta_nueva=venta_con_aviso,
+        venta_origen_id=None,
+        prenda_devuelta=DatosPrendaDevuelta(
+            codigo_producto="REM-1",
+            nombre="Remera",
+            talle="M",
+            saldo_a_favor=Decimal("5000.00"),
+        ),
+        saldo_a_favor_aplicado=Decimal("5000.00"),
+        diferencia_abonada=Decimal("5000.00"),
+        advertencia_impresion=aviso,
+    )
+    pantalla_cambio = PantallaRealizarCambio(contexto, usuario)
+    pantalla_cambio._procesar_exito_confirmacion_cambio(cambio_con_aviso)
+    assert "Impresora sin papel" in pantalla_cambio.ultimo_mensaje
+    assert pantalla_cambio.etiqueta_estado.styleSheet() == ESTILO_MENSAJE_ADVERTENCIA
+
+    anulacion_con_aviso = DatosAnulacionVenta(
+        venta=venta_con_aviso,
+        jornada_anulacion_id=uuid4(),
+        nota_credito=None,
+        items_stock_repuesto=(("REM-1", 1),),
+        advertencia_impresion=aviso,
+    )
+    pantalla_anular = PantallaAnularVenta(contexto, usuario)
+    pantalla_anular._procesar_exito_anulacion(anulacion_con_aviso)
+    assert "Impresora sin papel" in pantalla_anular.ultimo_mensaje
+    assert pantalla_anular.etiqueta_estado.styleSheet() == ESTILO_MENSAJE_ADVERTENCIA

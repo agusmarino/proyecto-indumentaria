@@ -181,7 +181,7 @@ def guardar_valores_env(
 
     lineas_existentes: list[str] = []
     if destino.is_file():
-        lineas_existentes = destino.read_text(encoding="utf-8").splitlines()
+        lineas_existentes = destino.read_text(encoding="utf-8-sig").splitlines()
 
     claves_pendientes = set(nuevos_valores.keys())
     nuevas_lineas: list[str] = []

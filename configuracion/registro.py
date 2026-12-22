@@ -4,6 +4,7 @@ from datetime import datetime
 import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+import sys
 
 from configuracion.ajustes import ZONA_HORARIA
 
@@ -35,7 +36,7 @@ def configurar_registro(
         and not isinstance(h, logging.FileHandler)
         for h in logger.handlers
     )
-    if not tiene_consola:
+    if not tiene_consola and sys.stderr is not None:
         manejador = logging.StreamHandler()
         manejador.setLevel(nivel_numerico)
         manejador.setFormatter(FormateadorBuenosAires(FORMATO_REGISTRO))

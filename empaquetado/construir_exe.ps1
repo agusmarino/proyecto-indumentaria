@@ -23,7 +23,16 @@ if ($LASTEXITCODE -ne 0) {
 
 Write-Host "==> Instalando dependencias del proyecto y PyInstaller..." -ForegroundColor Cyan
 & $PythonExe -m pip install --upgrade pip
-& $PythonExe -m pip install -e ".[dev]"
+$RutaConstraints = Join-Path $PSScriptRoot "constraints-win64.txt"
+if (Test-Path $RutaConstraints) {
+    Write-Host "    Usando archivo de restricciones: $RutaConstraints" -ForegroundColor DarkGray
+    & $PythonExe -m pip install -c $RutaConstraints -e ".[dev]"
+} else {
+    & $PythonExe -m pip install -e ".[dev]"
+}
+if ($LASTEXITCODE -ne 0) {
+    throw "La instalacion de dependencias fallo con codigo de salida $LASTEXITCODE."
+}
 
 $ArgumentosPyInstaller = @("-m", "PyInstaller", "--noconfirm")
 if ($Limpiar) {

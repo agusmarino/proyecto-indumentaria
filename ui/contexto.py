@@ -6,12 +6,13 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 import os
 from pathlib import Path
+from typing import Protocol
 from uuid import UUID
 
 from PySide6.QtCore import QStringListModel, Qt, QTimer
 from PySide6.QtWidgets import QCompleter, QLineEdit, QMessageBox, QWidget
 
-from configuracion import Configuracion, ZONA_HORARIA
+from configuracion import Configuracion, ModoBaseDatos, ZONA_HORARIA
 from logica.caja import GestionCaja, MedioPago
 from logica.catalogo import DatosProductoCatalogo, GestionCatalogo
 from logica.informes import ConsultaInformes, MedioPagoInforme, TipoMovimientoInforme
@@ -46,6 +47,30 @@ ETIQUETAS_TIPO_MOVIMIENTO: dict[str, str] = {
 }
 
 
+class EstadoSincronizacionUI(Protocol):
+    """Contrato estructural del estado de sincronizacion expuesto a la UI."""
+
+    @property
+    def modo(self) -> ModoBaseDatos: ...
+
+    @property
+    def nube_conectada(self) -> bool | None: ...
+
+    @property
+    def pendientes_cola(self) -> int: ...
+
+    @property
+    def pendientes_replica_local(self) -> int: ...
+
+
+class ControlSincronizacionUI(Protocol):
+    """Contrato estructural minimo para consultar y disparar sincronizacion desde la UI."""
+
+    def sincronizar_pendientes(self) -> int: ...
+
+    def obtener_estado_sincronizacion(self) -> EstadoSincronizacionUI: ...
+
+
 @dataclass
 class ContextoServiciosUI:
     """Agrupa las seis interfaces de la Logica de negocio y la configuracion para la Interfaz de usuario."""
@@ -58,6 +83,7 @@ class ContextoServiciosUI:
     consulta_informes: ConsultaInformes
     configuracion: Configuracion | None = None
     ruta_env: Path | None = None
+    persistencia: ControlSincronizacionUI | None = None
 
 
 def formatear_moneda(importe: Decimal | None) -> str:

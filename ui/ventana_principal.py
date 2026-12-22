@@ -2,7 +2,7 @@
 
 import logging
 
-from PySide6.QtCore import QEvent, QObject, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFrame,
@@ -40,6 +40,7 @@ from ui.pantalla_importar_coleccion import PantallaImportarColeccion
 from ui.pantalla_informes import PantallaConsultarInformes
 from ui.pantalla_recepcion_mercaderia import PantallaRegistrarRecepcion
 from ui.pantalla_venta import PantallaRealizarVenta
+from ui.trabajadores import ejecutar_en_segundo_plano, es_entorno_headless
 
 logger = logging.getLogger("indumentaria.ui.ventana_principal")
 
@@ -123,6 +124,8 @@ class VentanaPrincipal(QMainWindow):
         self._configurar_atajos_globales()
         self._conectar_eventos_entre_pantallas()
         self.aplicar_permisos_navegacion()
+        self.actualizar_estado_sincronizacion()
+        self._configurar_monitor_sincronizacion()
         self.ir_a_caso_de_uso(Permiso.CONSULTAR_CATALOGO)
 
     @property
@@ -367,9 +370,20 @@ class VentanaPrincipal(QMainWindow):
         )
         self.etiqueta_estado_sistema.setObjectName("etiqueta_estado_sistema")
 
+        self.boton_sincronizar_nube = QPushButton(
+            "↻ Sincronizar", barra_inferior
+        )
+        self.boton_sincronizar_nube.setObjectName("boton_sincronizar_nube")
+        estilizar_boton(self.boton_sincronizar_nube, "advertencia")
+        self.boton_sincronizar_nube.setVisible(False)
+        self.boton_sincronizar_nube.clicked.connect(
+            self._disparar_sincronizacion_nube
+        )
+
         fila_inferior.addWidget(etiqueta_atajos)
         fila_inferior.addStretch(1)
         fila_inferior.addWidget(self.etiqueta_estado_sistema)
+        fila_inferior.addWidget(self.boton_sincronizar_nube)
         diseno_raiz.addWidget(barra_inferior)
 
     def _configurar_atajos_globales(self) -> None:
@@ -463,6 +477,7 @@ class VentanaPrincipal(QMainWindow):
     def _al_actualizar_catalogo_o_stock(self, _evento: object) -> None:
         self.pantalla_venta.actualizar_autocompletado_productos()
         self.pantalla_cambio.actualizar_autocompletado_productos()
+        self.actualizar_estado_sincronizacion()
 
     def _al_guardar_configuracion_arca(self, _configuracion: object) -> None:
         self.actualizar_estado_arca()
@@ -486,6 +501,101 @@ class VentanaPrincipal(QMainWindow):
         self.pantalla_informes.registrar_jornada_conocida(jornada.id)
         self.actualizar_estado_caja()
         self.actualizar_estado_arca()
+        self.actualizar_estado_sincronizacion()
+
+    def _configurar_monitor_sincronizacion(self) -> None:
+        """Inicia un temporizador liviano en modo nube para reflejar conectividad y cola pendiente."""
+        self._timer_sincronizacion = QTimer(self)
+        self._timer_sincronizacion.setInterval(30_000)
+        self._timer_sincronizacion.timeout.connect(
+            self.actualizar_estado_sincronizacion
+        )
+        cfg = getattr(self._contexto, "configuracion", None)
+        if (
+            not es_entorno_headless()
+            and self._contexto.persistencia is not None
+            and cfg is not None
+            and getattr(cfg, "modo_bd", None) == ModoBaseDatos.NUBE
+        ):
+            self._timer_sincronizacion.start()
+
+    def actualizar_estado_sincronizacion(self) -> None:
+        """Actualiza el indicador inferior de modo local/nube y pendientes en cola_sincronizacion."""
+        persistencia = getattr(self._contexto, "persistencia", None)
+        obtener_estado = getattr(
+            persistencia, "obtener_estado_sincronizacion", None
+        )
+        if not callable(obtener_estado):
+            return
+
+        try:
+            estado = obtener_estado()
+        except Exception:
+            logger.debug(
+                "No se pudo consultar el estado de sincronizacion.", exc_info=True
+            )
+            return
+
+        if estado.modo != ModoBaseDatos.NUBE:
+            self.etiqueta_estado_sistema.setText(
+                "● Modo Local Activo · Base de Datos Lista"
+            )
+            self.etiqueta_estado_sistema.setProperty("estado", "ok")
+            self.boton_sincronizar_nube.setVisible(False)
+        else:
+            pendientes_totales = (
+                estado.pendientes_cola + estado.pendientes_replica_local
+            )
+            if estado.nube_conectada and pendientes_totales == 0:
+                self.etiqueta_estado_sistema.setText(
+                    "● Modo Nube (Supabase) Conectado · Sincronizado"
+                )
+                self.etiqueta_estado_sistema.setProperty("estado", "ok")
+                self.boton_sincronizar_nube.setVisible(False)
+            elif estado.nube_conectada:
+                self.etiqueta_estado_sistema.setText(
+                    f"⚠ Modo Nube Conectado · {pendientes_totales} operación(es) pendiente(s)"
+                )
+                self.etiqueta_estado_sistema.setProperty("estado", "advertencia")
+                self.boton_sincronizar_nube.setVisible(True)
+            else:
+                sufijo = (
+                    f" · {estado.pendientes_cola} en cola local"
+                    if estado.pendientes_cola > 0
+                    else " · Respaldo local activo"
+                )
+                self.etiqueta_estado_sistema.setText(
+                    f"⚠ Modo Nube: Sin conexión{sufijo}"
+                )
+                self.etiqueta_estado_sistema.setProperty("estado", "error")
+                self.boton_sincronizar_nube.setVisible(True)
+
+        estilo = self.etiqueta_estado_sistema.style()
+        if estilo is not None:
+            estilo.unpolish(self.etiqueta_estado_sistema)
+            estilo.polish(self.etiqueta_estado_sistema)
+
+    def _disparar_sincronizacion_nube(self) -> None:
+        """Intenta sincronizar la cola local hacia Supabase y reintentar replicas locales en segundo plano."""
+        persistencia = getattr(self._contexto, "persistencia", None)
+        if persistencia is None:
+            return
+
+        def _tarea_sync() -> int:
+            sincronizados = int(persistencia.sincronizar_pendientes())
+            reintentar = getattr(persistencia, "reintentar_replica_local", None)
+            if callable(reintentar):
+                reintentar()
+            return sincronizados
+
+        ejecutar_en_segundo_plano(
+            _tarea_sync,
+            al_exito=lambda _n: self.actualizar_estado_sincronizacion(),
+            al_error=lambda _exc: self.actualizar_estado_sincronizacion(),
+            controles_a_deshabilitar=(self.boton_sincronizar_nube,),
+            mensaje_progreso="Sincronizando con la nube...",
+            etiqueta_estado=self.etiqueta_estado_sistema,
+        )
 
     def actualizar_estado_caja(self) -> None:
         """Consulta el estado de la jornada de caja y actualiza el badge informativo en la cabecera."""
@@ -535,10 +645,25 @@ class VentanaPrincipal(QMainWindow):
             self.etiqueta_estado_arca.setText(
                 f"🏛️ ARCA: {etiqueta_entorno} (Pto. {pto_vta})"
             )
+            self.etiqueta_estado_arca.setProperty("estado", "ok")
+        elif (
+            cfg is not None
+            and cfg.arca_entorno == ENTORNO_ARCA_PRODUCCION
+        ):
+            self.etiqueta_estado_arca.setText(
+                "⚠️ ARCA: Producción (Certificados faltantes)"
+            )
+            self.etiqueta_estado_arca.setProperty("estado", "error")
         else:
             self.etiqueta_estado_arca.setText(
                 "🏛️ ARCA: Homologación (Modo Simulado)"
             )
+            self.etiqueta_estado_arca.setProperty("estado", "ok")
+
+        estilo = self.etiqueta_estado_arca.style()
+        if estilo is not None:
+            estilo.unpolish(self.etiqueta_estado_arca)
+            estilo.polish(self.etiqueta_estado_arca)
 
     def cambiar_usuario(self, nuevo_usuario: DatosUsuario) -> None:
         """Actualiza el usuario autenticado en la ventana y en todas las pantallas."""

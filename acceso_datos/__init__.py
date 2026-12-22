@@ -31,6 +31,7 @@ from acceso_datos.motor import (
     crear_proveedores_desde_configuracion,
 )
 from acceso_datos.persistencia import (
+    EstadoSincronizacion,
     ServicioPersistencia,
     sincronizar_usuarios_base_nube,
 )
@@ -38,6 +39,11 @@ from acceso_datos.protocolo import (
     BaseDeDatosLocal,
     BaseDeDatosNube,
     Persistencia,
+)
+from acceso_datos.respaldo import (
+    crear_respaldo_base_datos,
+    encontrar_pg_dump,
+    listar_respaldos,
 )
 
 __all__ = [
@@ -48,6 +54,7 @@ __all__ = [
     "BaseDeDatosNube",
     "ColaSincronizacion",
     "Comprobante",
+    "EstadoSincronizacion",
     "ItemRecepcion",
     "ItemVenta",
     "JornadaCaja",
@@ -65,8 +72,11 @@ __all__ = [
     "ahora_buenos_aires",
     "asegurar_base_datos_existe",
     "crear_proveedores_desde_configuracion",
+    "crear_respaldo_base_datos",
     "ejecutar_migraciones",
+    "encontrar_pg_dump",
     "inicializar_base_datos",
+    "listar_respaldos",
     "obtener_ruta_migraciones",
     "revertir_migraciones",
     "sincronizar_usuarios_base_nube",

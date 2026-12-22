@@ -268,10 +268,16 @@ class PantallaAnularVenta(QWidget):
             if resultado.nota_credito is not None
             else ""
         )
-        self._mostrar_exito(
+        mensaje_base = (
             f"Venta anulada exitosamente (ID: {resultado.venta.id}{detalle_nc}). "
             "Stock repuesto e importe reflejado como negativo en la jornada actual."
         )
+        if resultado.advertencia_impresion:
+            self._mostrar_advertencia(
+                f"{mensaje_base} ⚠️ ATENCIÓN — {resultado.advertencia_impresion}"
+            )
+        else:
+            self._mostrar_exito(mensaje_base)
         self.venta_anulada.emit(resultado)
         return resultado
 
@@ -411,3 +417,10 @@ class PantallaAnularVenta(QWidget):
         self.ultimo_error = ""
         self.ultimo_mensaje = mensaje
         mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=False)
+
+    def _mostrar_advertencia(self, mensaje: str) -> None:
+        self.ultimo_error = ""
+        self.ultimo_mensaje = mensaje
+        mostrar_mensaje_estado(
+            self.etiqueta_estado, mensaje, es_error=False, es_advertencia=True
+        )

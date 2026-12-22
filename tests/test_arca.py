@@ -947,3 +947,38 @@ def test_arca_produccion_requiere_habilitacion_explicita_y_aisla_cache(
         emision._servicios_web._ruta_cache_ta.name
         == "ta_wsfe_produccion_20304050609_cache.xml"
     )
+
+
+def test_arca_produccion_sin_certificados_no_cae_a_simulador(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Verifica que en produccion sin certificados NO se emitan comprobantes simulados."""
+    from configuracion import ENTORNO_ARCA_PRODUCCION
+    from integracion_arca import (
+        SimuladorServiciosWebARCA,
+        crear_emision_comprobantes_desde_configuracion,
+    )
+
+    env_prod = tmp_path / ".env.prod_sin_cert"
+    env_prod.write_text("", encoding="utf-8")
+
+    monkeypatch.setenv("INDUMENTARIA_DATOS_DIR", str(tmp_path / "datos"))
+    monkeypatch.setenv("MODO_BD", "local")
+    monkeypatch.setenv("URL_BD_LOCAL", "postgresql+psycopg://localhost/local_db")
+    monkeypatch.setenv("ARCA_CUIT", "20304050609")
+    monkeypatch.setenv("ARCA_PUNTO_VENTA", "5")
+    monkeypatch.setenv(
+        "ARCA_RUTA_CERTIFICADO", str(tmp_path / "inexistente.crt")
+    )
+    monkeypatch.setenv(
+        "ARCA_RUTA_CLAVE_PRIVADA", str(tmp_path / "inexistente.key")
+    )
+    monkeypatch.setenv("ARCA_ENTORNO", ENTORNO_ARCA_PRODUCCION)
+    monkeypatch.setenv("ARCA_HABILITAR_PRODUCCION", "true")
+
+    cfg = cargar_configuracion(ruta_env=env_prod)
+    emision = crear_emision_comprobantes_desde_configuracion(cfg)
+
+    assert not isinstance(emision._servicios_web, SimuladorServiciosWebARCA)
+    with pytest.raises(ErrorConfiguracionARCA, match="PRODUCCIÓN"):
+        emision.emitir_factura_b(importe_total=Decimal("10000.00"))

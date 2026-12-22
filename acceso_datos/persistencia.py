@@ -10,7 +10,7 @@ import logging
 from typing import Any, TypeVar
 from uuid import UUID
 
-from sqlalchemy import event, inspect, select, text
+from sqlalchemy import event, func, inspect, select, text
 from sqlalchemy.exc import InterfaceError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -291,6 +291,16 @@ def sincronizar_usuarios_base_nube(
     return sincronizados
 
 
+@dataclass(frozen=True)
+class EstadoSincronizacion:
+    """Resumen en tiempo real del estado de la persistencia y la cola offline."""
+
+    modo: ModoBaseDatos
+    nube_conectada: bool | None
+    pendientes_cola: int
+    pendientes_replica_local: int
+
+
 class ServicioPersistencia:
     """Implementacion del componente Acceso a datos que provee la interfaz Persistencia."""
 
@@ -318,6 +328,40 @@ class ServicioPersistencia:
     def tiene_replica_local_pendiente(self) -> bool:
         """Indica si quedaron instantaneas confirmadas en la nube pendientes de replicar en local."""
         return bool(self._pendientes_replica_local)
+
+    def contar_pendientes_cola(self) -> int:
+        """Devuelve la cantidad de operaciones locales pendientes de sincronizar hacia la nube."""
+        try:
+            with self._bd_local.crear_sesion() as sesion_local:
+                cantidad = sesion_local.scalar(
+                    select(func.count())
+                    .select_from(ColaSincronizacion)
+                    .where(ColaSincronizacion.sincronizado.is_(False))
+                )
+            return int(cantidad or 0)
+        except Exception as exc:
+            logger.debug("No se pudo contar la cola de sincronizacion: %s", exc)
+            return 0
+
+    def obtener_estado_sincronizacion(self) -> EstadoSincronizacion:
+        """Devuelve el estado actual de conectividad nube y registros pendientes de sincronizacion."""
+        pendientes_replica = len(self._pendientes_replica_local)
+        if self._modo == ModoBaseDatos.LOCAL or self._bd_nube is None:
+            return EstadoSincronizacion(
+                modo=self._modo,
+                nube_conectada=None,
+                pendientes_cola=0,
+                pendientes_replica_local=pendientes_replica,
+            )
+
+        nube_ok = self._bd_nube.verificar_conexion()
+        pendientes_cola = self.contar_pendientes_cola()
+        return EstadoSincronizacion(
+            modo=self._modo,
+            nube_conectada=nube_ok,
+            pendientes_cola=pendientes_cola,
+            pendientes_replica_local=pendientes_replica,
+        )
 
     def reintentar_replica_local(self) -> bool:
         """Reintenta aplicar en BaseDeDatosLocal las instantaneas que fallaron previamente."""

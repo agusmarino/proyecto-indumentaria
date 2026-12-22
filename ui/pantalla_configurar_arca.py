@@ -26,12 +26,14 @@ from PySide6.QtWidgets import (
 
 from configuracion import (
     ENTORNO_ARCA_HOMOLOGACION,
+    ENTORNO_ARCA_PRODUCCION,
     ModoImpresion,
     cargar_configuracion,
     copiar_certificado_a_directorio_datos,
     guardar_valores_env,
     obtener_directorio_datos_aplicacion,
 )
+from logica import crear_respaldo_base_datos
 from logica.usuarios import DatosUsuario, Permiso
 from ui.contexto import ContextoServiciosUI
 from ui.estilos import (
@@ -160,7 +162,22 @@ class PantallaConfigurarARCA(QWidget):
             "IVA Exento",
         ])
         self.combo_condicion_iva.currentTextChanged.connect(self.actualizar_vista_previa_ticket)
+        self.combo_condicion_iva.currentTextChanged.connect(self._actualizar_aviso_condicion_iva)
         layout_form.addRow("Condición frente al IVA:", self.combo_condicion_iva)
+
+        self.etiqueta_aviso_condicion_iva = QLabel(
+            "⚠️ Aviso fiscal: la facturación electrónica integrada con ARCA emite únicamente "
+            "Factura B y Nota de Crédito B (IVA 21% - Responsable Inscripto). "
+            "Para Monotributo o Exento utilice únicamente Tickets No Fiscales.",
+            grupo_datos,
+        )
+        self.etiqueta_aviso_condicion_iva.setWordWrap(True)
+        self.etiqueta_aviso_condicion_iva.setStyleSheet(
+            "background-color: #FFFBEB; color: #92400E; border: 1px solid #FCD34D; "
+            "border-radius: 6px; padding: 6px 8px; font-size: 11px;"
+        )
+        self.etiqueta_aviso_condicion_iva.setVisible(False)
+        layout_form.addRow("", self.etiqueta_aviso_condicion_iva)
 
         self.campo_leyenda_pie = QLineEdit(grupo_datos)
         self.campo_leyenda_pie.setPlaceholderText(
@@ -236,6 +253,33 @@ class PantallaConfigurarARCA(QWidget):
         self.layout_impresora.addRow("", fila_prueba_impresora)
 
         diseno_form.addWidget(grupo_impresora)
+
+        # Grupo 3: Respaldo de Base de Datos Local
+        grupo_respaldo = QGroupBox("3. Respaldo de Base de Datos Local", panel_izquierdo)
+        layout_respaldo = QVBoxLayout(grupo_respaldo)
+        layout_respaldo.setContentsMargins(14, 14, 14, 14)
+        layout_respaldo.setSpacing(8)
+
+        lbl_ruta_backups = QLabel(
+            f"Carpeta de respaldos: {obtener_directorio_datos_aplicacion() / 'backups'} "
+            "(se conservan los últimos 14 archivos .dump).",
+            grupo_respaldo,
+        )
+        lbl_ruta_backups.setWordWrap(True)
+        lbl_ruta_backups.setStyleSheet("color: #64748B; font-size: 11px;")
+        layout_respaldo.addWidget(lbl_ruta_backups)
+
+        fila_respaldo = QHBoxLayout()
+        self.boton_respaldar_bd = QPushButton(
+            "🗄️ Crear respaldo de BD ahora", grupo_respaldo
+        )
+        estilizar_boton(self.boton_respaldar_bd, "secundario")
+        self.boton_respaldar_bd.clicked.connect(self._disparar_respaldo_bd)
+        fila_respaldo.addWidget(self.boton_respaldar_bd)
+        fila_respaldo.addStretch(1)
+        layout_respaldo.addLayout(fila_respaldo)
+
+        diseno_form.addWidget(grupo_respaldo)
 
         fila_botones = QHBoxLayout()
         self.boton_guardar_negocio = QPushButton("💾 Guardar datos y ticketera", panel_izquierdo)
@@ -441,6 +485,63 @@ class PantallaConfigurarARCA(QWidget):
         exito, mensaje = tarea_prueba()  # type: ignore[operator]
         return self._aplicar_resultado_prueba_ticketera(exito, mensaje)
 
+    def _aplicar_resultado_respaldo_bd(
+        self, exito: bool, mensaje: str
+    ) -> tuple[bool, str]:
+        if exito:
+            self.ultimo_error = ""
+            self.ultimo_mensaje = mensaje
+        else:
+            self.ultimo_error = mensaje
+            self.ultimo_mensaje = ""
+        mostrar_mensaje_estado(
+            self.etiqueta_estado_negocio, mensaje, es_error=not exito
+        )
+        self.etiqueta_estado_negocio.setVisible(True)
+        return exito, mensaje
+
+    def _ejecutar_tarea_respaldo_bd(self) -> tuple[bool, str]:
+        self._contexto.gestion_usuarios.exigir_permiso(
+            self._usuario.id, Permiso.CONFIGURAR_ARCA
+        )
+        cfg = self._contexto.configuracion
+        if cfg is None:
+            cfg = cargar_configuracion(self._contexto.ruta_env)
+        if not cfg.url_bd_local:
+            return False, "No hay una URL de base de datos local configurada en .env."
+        archivo = crear_respaldo_base_datos(cfg.url_bd_local)
+        return True, f"Respaldo generado exitosamente en: {archivo}"
+
+    def _disparar_respaldo_bd(self) -> None:
+        ejecucion_sincrona = (
+            None
+            if self.ejecucion_asincrona is None
+            else not self.ejecucion_asincrona
+        )
+        ejecutar_en_segundo_plano(
+            self._ejecutar_tarea_respaldo_bd,
+            al_exito=lambda res: self._aplicar_resultado_respaldo_bd(
+                res[0], res[1]
+            ),
+            al_error=lambda exc: self._aplicar_resultado_respaldo_bd(
+                False, f"No se pudo crear el respaldo de la base de datos: {exc}"
+            ),
+            controles_a_deshabilitar=(self.boton_respaldar_bd,),
+            mensaje_progreso="Generando respaldo de PostgreSQL local...",
+            etiqueta_estado=self.etiqueta_estado_negocio,
+            ejecucion_sincrona=ejecucion_sincrona,
+        )
+
+    def ejecutar_respaldo_bd(self) -> tuple[bool, str]:
+        """Ejecuta de forma sincrona el respaldo de la base de datos local."""
+        try:
+            exito, mensaje = self._ejecutar_tarea_respaldo_bd()
+        except Exception as exc:
+            return self._aplicar_resultado_respaldo_bd(
+                False, f"No se pudo crear el respaldo de la base de datos: {exc}"
+            )
+        return self._aplicar_resultado_respaldo_bd(exito, mensaje)
+
     def _crear_pestana_arca(self) -> QWidget:
         """Construye la vista para configurar credenciales, certificados y conexión con ARCA."""
         area_scroll = QScrollArea()
@@ -468,9 +569,27 @@ class PantallaConfigurarARCA(QWidget):
         layout_fiscal.addRow("Punto de Venta Habilitado:", self.spin_punto_venta)
 
         self.combo_entorno = QComboBox(grupo_fiscal)
-        self.combo_entorno.addItem("Homologación (Pruebas AFIP / ARCA)", ENTORNO_ARCA_HOMOLOGACION)
-        self.combo_entorno.setEnabled(False)
+        self.combo_entorno.addItem(
+            "Homologación (Pruebas AFIP / ARCA)", ENTORNO_ARCA_HOMOLOGACION
+        )
+        self.combo_entorno.addItem(
+            "Producción (Comprobantes Fiscales Reales)", ENTORNO_ARCA_PRODUCCION
+        )
+        self.combo_entorno.currentIndexChanged.connect(self._actualizar_aviso_entorno_arca)
         layout_fiscal.addRow("Entorno de Conexión:", self.combo_entorno)
+
+        self.etiqueta_aviso_produccion = QLabel(
+            "⚠️ Atención: en entorno PRODUCCIÓN los comprobantes son fiscales reales ante ARCA "
+            "(Factura B / Nota de Crédito B con IVA 21%) y requieren certificados de producción válidos.",
+            grupo_fiscal,
+        )
+        self.etiqueta_aviso_produccion.setWordWrap(True)
+        self.etiqueta_aviso_produccion.setStyleSheet(
+            "background-color: #FEF2F2; color: #991B1B; border: 1px solid #FCA5A5; "
+            "border-radius: 6px; padding: 6px 8px; font-size: 11px; font-weight: 600;"
+        )
+        self.etiqueta_aviso_produccion.setVisible(False)
+        layout_fiscal.addRow("", self.etiqueta_aviso_produccion)
 
         self.campo_tope_sin_identificar = QLineEdit(grupo_fiscal)
         self.campo_tope_sin_identificar.setPlaceholderText("Ej: 344488.00 (opcional, sin límite si está vacío)")
@@ -640,7 +759,25 @@ class PantallaConfigurarARCA(QWidget):
         self.etiqueta_estado.setVisible(False)
         self.etiqueta_estado_negocio.setVisible(False)
         self.panel_diagnostico.clear()
+        self._actualizar_aviso_condicion_iva()
+        self._actualizar_aviso_entorno_arca()
         self.actualizar_vista_previa_ticket()
+
+    def _actualizar_aviso_condicion_iva(self) -> None:
+        """Muestra una advertencia si la condicion IVA no corresponde a Factura B (Responsable Inscripto)."""
+        condicion = self.combo_condicion_iva.currentText().strip()
+        self.etiqueta_aviso_condicion_iva.setVisible(
+            condicion != "IVA Responsable Inscripto"
+        )
+
+    def _actualizar_aviso_entorno_arca(self) -> None:
+        """Muestra una advertencia destacada cuando se selecciona el entorno de Produccion de ARCA."""
+        entorno = str(
+            self.combo_entorno.currentData() or ENTORNO_ARCA_HOMOLOGACION
+        )
+        self.etiqueta_aviso_produccion.setVisible(
+            entorno == ENTORNO_ARCA_PRODUCCION
+        )
 
     def actualizar_vista_previa_ticket(self) -> None:
         """Actualiza el cuadro de vista previa de ticket térmico en tiempo real."""
@@ -1012,7 +1149,36 @@ class PantallaConfigurarARCA(QWidget):
                 self.etiqueta_estado.setVisible(True)
                 return False
 
-        entorno = self.combo_entorno.currentData() or ENTORNO_ARCA_HOMOLOGACION
+        entorno = str(
+            self.combo_entorno.currentData() or ENTORNO_ARCA_HOMOLOGACION
+        )
+        if entorno == ENTORNO_ARCA_PRODUCCION:
+            if not destino_cert_str or not destino_key_str:
+                self.ultimo_error = (
+                    "Para habilitar ARCA en PRODUCCIÓN debe cargar el certificado digital (.crt) "
+                    "y la clave privada (.key)."
+                )
+                mostrar_mensaje_estado(
+                    self.etiqueta_estado, self.ultimo_error, es_error=True
+                )
+                self.etiqueta_estado.setVisible(True)
+                return False
+            condicion_iva_actual = self.combo_condicion_iva.currentText().strip()
+            if condicion_iva_actual != "IVA Responsable Inscripto":
+                self.ultimo_error = (
+                    "La facturación electrónica con ARCA en producción solo soporta Factura B / "
+                    "Nota de Crédito B (IVA Responsable Inscripto). "
+                    f"Condición actual: '{condicion_iva_actual}'."
+                )
+                mostrar_mensaje_estado(
+                    self.etiqueta_estado, self.ultimo_error, es_error=True
+                )
+                self.etiqueta_estado.setVisible(True)
+                return False
+
+        habilitar_produccion = (
+            "true" if entorno == ENTORNO_ARCA_PRODUCCION else "false"
+        )
         cuit_arca_formateado = f"{cuit_limpio[:2]}-{cuit_limpio[2:10]}-{cuit_limpio[10:]}"
         valores_impresora = self._recopilar_valores_impresora(
             exigir_campos_activos=False,
@@ -1025,6 +1191,7 @@ class PantallaConfigurarARCA(QWidget):
             "ARCA_CUIT": cuit_limpio,
             "ARCA_PUNTO_VENTA": str(punto_venta),
             "ARCA_ENTORNO": entorno,
+            "ARCA_HABILITAR_PRODUCCION": habilitar_produccion,
             "ARCA_RUTA_CERTIFICADO": destino_cert_str,
             "ARCA_RUTA_CLAVE_PRIVADA": destino_key_str,
             "ARCA_MONTO_TOPE_SIN_IDENTIFICAR": tope_str,

@@ -178,6 +178,7 @@ class DatosVenta:
     anulada_por_id: UUID | None = None
     jornada_anulacion_id: UUID | None = None
     nota_credito: DatosComprobanteVenta | None = None
+    advertencia_impresion: str | None = None
 
 
 @dataclass(frozen=True)
@@ -231,6 +232,7 @@ class DatosCambio:
     saldo_a_favor_aplicado: Decimal
     diferencia_abonada: Decimal
     nota_credito: DatosComprobanteVenta | None = None
+    advertencia_impresion: str | None = None
 
 
 @dataclass(frozen=True)
@@ -241,3 +243,4 @@ class DatosAnulacionVenta:
     jornada_anulacion_id: UUID
     nota_credito: DatosComprobanteVenta | None
     items_stock_repuesto: tuple[tuple[str, int], ...]
+    advertencia_impresion: str | None = None

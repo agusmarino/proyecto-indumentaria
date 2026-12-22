@@ -186,8 +186,9 @@ class _AnulacionesMixin(_BaseServicioVentas):
                 self._revertir_reposicion_stock_en_emergencia(items_a_reponer)
             raise
 
+        advertencia_imp: str | None = None
         if nota_credito_dto is not None:
-            self._imprimir_comprobante_seguro(
+            advertencia_imp = self._imprimir_comprobante_seguro(
                 nota_credito_dto, venta_anulada_dto
             )
 
@@ -205,6 +206,7 @@ class _AnulacionesMixin(_BaseServicioVentas):
             jornada_anulacion_id=jornada_actual.id,
             nota_credito=nota_credito_dto,
             items_stock_repuesto=tuple(items_a_reponer),
+            advertencia_impresion=advertencia_imp,
         )
 
     def reimprimir_comprobante(

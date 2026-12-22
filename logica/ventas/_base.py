@@ -622,10 +622,14 @@ class _BaseServicioVentas:
         self,
         comprobante: DatosComprobanteVenta,
         venta: DatosVenta,
-    ) -> None:
-        """Invoca la interfaz Impresion registrando en log cualquier error fisico sin revertir la operacion ya confirmada."""
+    ) -> str | None:
+        """Invoca la interfaz Impresion registrando en log cualquier error fisico sin revertir la operacion ya confirmada.
+
+        Devuelve ``None`` si la impresion fue exitosa o un mensaje de advertencia legible si fallo.
+        """
         try:
             self._impresion.imprimir_comprobante(comprobante, venta)
+            return None
         except Exception as exc:
             logger.error(
                 "Error de impresora al emitir comprobante (venta_id=%s, tipo=%s, nro=%d, cae=%s). "
@@ -635,6 +639,10 @@ class _BaseServicioVentas:
                 comprobante.numero_comprobante,
                 comprobante.cae,
                 exc,
+            )
+            return (
+                f"No se pudo imprimir el comprobante #{comprobante.numero_comprobante}: {exc}. "
+                "Use 'Reimprimir comprobante' cuando la impresora esté disponible."
             )
 
     def obtener_venta(

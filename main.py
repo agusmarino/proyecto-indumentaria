@@ -17,6 +17,7 @@ from acceso_datos import (
     ServicioPersistencia,
     Usuario,
     crear_proveedores_desde_configuracion,
+    crear_respaldo_base_datos,
     ejecutar_migraciones,
     inicializar_base_datos,
     sincronizar_usuarios_base_nube,
@@ -127,6 +128,7 @@ def construir_contexto_aplicacion(
         consulta_informes=ServicioInformes(persistencia, gestion_usuarios),
         configuracion=configuracion,
         ruta_env=ruta_env,
+        persistencia=persistencia,
     )
 
     return EntornoEjecucionAplicacion(
@@ -163,7 +165,12 @@ def preparar_dialogo_inicio_sesion(
 
 def ejecutar_comando_inicializar_bd(configuracion: Configuracion) -> int:
     """Crea la base de datos local si no existe y aplica todas las migraciones de Alembic."""
-    creada = inicializar_base_datos(configuracion.url_bd_local, revision="head")
+    creada = inicializar_base_datos(
+        configuracion.url_bd_local,
+        revision="head",
+        reintentos_conexion=10,
+        espera_segundos=2.0,
+    )
     logger.info(
         "Inicializacion de base de datos local completada (creada_nueva=%s).",
         creada,
@@ -174,6 +181,21 @@ def ejecutar_comando_inicializar_bd(configuracion: Configuracion) -> int:
     ):
         ejecutar_migraciones(configuracion.url_bd_nube, revision="head")
         logger.info("Migraciones aplicadas en la base de datos en la nube (Supabase).")
+    return 0
+
+
+def ejecutar_comando_respaldar_bd(
+    configuracion: Configuracion,
+    directorio_destino: Path | None = None,
+) -> int:
+    """Genera un respaldo comprimido (pg_dump) de la base de datos PostgreSQL local."""
+    archivo = crear_respaldo_base_datos(
+        configuracion.url_bd_local,
+        directorio_destino=directorio_destino,
+    )
+    logger.info("Respaldo local generado en: %s", archivo)
+    if sys.stdout is not None:
+        print(f"Respaldo generado en: {archivo}")
     return 0
 
 
@@ -325,7 +347,42 @@ def _construir_parser_cli() -> argparse.ArgumentParser:
         action="store_true",
         help="Verifica la configuracion, conexion a PostgreSQL y estado de las migraciones.",
     )
+    parser.add_argument(
+        "--respaldar-bd",
+        action="store_true",
+        help="Genera un respaldo (pg_dump) de la base de datos PostgreSQL local en backups/.",
+    )
+    parser.add_argument(
+        "--dir-respaldo",
+        dest="dir_respaldo",
+        type=Path,
+        default=None,
+        help="Directorio opcional donde guardar el respaldo generado por --respaldar-bd.",
+    )
     return parser
+
+
+def _obtener_ruta_log_defecto() -> Path | None:
+    """Devuelve la ruta al archivo de log rotativo en ejecuciones congeladas o con INDUMENTARIA_DATOS_DIR."""
+    dir_datos = obtener_directorio_datos_aplicacion()
+    if getattr(sys, "frozen", False) or os.getenv("INDUMENTARIA_DATOS_DIR"):
+        return dir_datos / "logs" / "sistema_indumentaria.log"
+    return None
+
+
+def _mostrar_error_critico_ui(titulo: str, mensaje: str) -> None:
+    """Muestra un QMessageBox critico si el entorno grafico esta disponible (util en .exe con console=False)."""
+    if os.getenv("QT_QPA_PLATFORM", "").strip().lower() == "offscreen":
+        return
+    try:
+        from PySide6.QtWidgets import QApplication, QMessageBox
+
+        instancia_app = QApplication.instance()
+        if not isinstance(instancia_app, QApplication):
+            QApplication(sys.argv)
+        QMessageBox.critical(None, titulo, mensaje)
+    except Exception:
+        logger.debug("No se pudo mostrar el dialogo grafico de error.", exc_info=True)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -333,16 +390,34 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _construir_parser_cli()
     args = parser.parse_args(list(argv) if argv is not None else None)
 
+    ruta_log_defecto = _obtener_ruta_log_defecto()
+    es_modo_cli = bool(
+        args.inicializar_bd
+        or args.migrar
+        or args.verificar_entorno
+        or args.respaldar_bd
+    )
+
     try:
         configuracion = cargar_configuracion(ruta_env=args.ruta_env)
     except Exception as exc:
-        print(f"Error al cargar la configuracion: {exc}", file=sys.stderr)
+        configurar_registro(nivel="ERROR", ruta_archivo_log=ruta_log_defecto)
+        logger.exception("Error al cargar la configuracion (.env): %s", exc)
+        if sys.stderr is not None:
+            print(f"Error al cargar la configuracion: {exc}", file=sys.stderr)
+        if not es_modo_cli:
+            ruta_referencia = (
+                args.ruta_env
+                if args.ruta_env is not None
+                else obtener_directorio_datos_aplicacion() / ".env"
+            )
+            _mostrar_error_critico_ui(
+                "Error de configuracion",
+                "No se pudo iniciar el sistema debido a un error en la configuracion (.env).\n\n"
+                f"Detalle: {exc}\n\n"
+                f"Revise el archivo de configuracion en:\n{ruta_referencia}",
+            )
         return 1
-
-    ruta_log_defecto: Path | None = None
-    dir_datos = obtener_directorio_datos_aplicacion()
-    if getattr(sys, "frozen", False) or os.getenv("INDUMENTARIA_DATOS_DIR"):
-        ruta_log_defecto = dir_datos / "logs" / "sistema_indumentaria.log"
 
     configurar_registro(
         nivel=configuracion.nivel_log,
@@ -356,11 +431,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             return ejecutar_comando_migrar(configuracion)
         if args.verificar_entorno:
             return ejecutar_comando_verificar_entorno(configuracion)
+        if args.respaldar_bd:
+            return ejecutar_comando_respaldar_bd(
+                configuracion, directorio_destino=args.dir_respaldo
+            )
         return ejecutar_interfaz_grafica(
             configuracion, ruta_env=args.ruta_env
         )
     except Exception as exc:
         logger.exception("Fallo en la ejecucion del sistema: %s", exc)
+        if not es_modo_cli:
+            _mostrar_error_critico_ui(
+                "Error inesperado",
+                f"Ocurrio un error inesperado durante la ejecucion del sistema.\n\nDetalle: {exc}",
+            )
         return 1
 
 

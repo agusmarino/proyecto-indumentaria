@@ -1057,11 +1057,17 @@ class PantallaRealizarCambio(QWidget):
             if resultado.nota_credito is not None
             else ""
         )
-        self._mostrar_exito(
+        mensaje_base = (
             f"Cambio confirmado exitosamente (Nuevo comprobante #{resultado.venta_nueva.comprobante.numero_comprobante}"
             f"{detalle_nc} | Saldo aplicado: {formatear_moneda(resultado.saldo_a_favor_aplicado)} "
             f"| Diferencia abonada: {formatear_moneda(resultado.diferencia_abonada)})."
         )
+        if resultado.advertencia_impresion:
+            self._mostrar_advertencia(
+                f"{mensaje_base} ⚠️ ATENCIÓN — {resultado.advertencia_impresion}"
+            )
+        else:
+            self._mostrar_exito(mensaje_base)
         self.cambio_confirmado.emit(resultado)
         return resultado
 
@@ -1269,3 +1275,10 @@ class PantallaRealizarCambio(QWidget):
         self.ultimo_error = ""
         self.ultimo_mensaje = mensaje
         mostrar_mensaje_estado(self.etiqueta_estado, mensaje, es_error=False)
+
+    def _mostrar_advertencia(self, mensaje: str) -> None:
+        self.ultimo_error = ""
+        self.ultimo_mensaje = mensaje
+        mostrar_mensaje_estado(
+            self.etiqueta_estado, mensaje, es_error=False, es_advertencia=True
+        )
