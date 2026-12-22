@@ -263,6 +263,55 @@ class DobleGestionVentas:
             return True, "Impresora térmica USB conectada correctamente (Vendor: 0x04b8, Product: 0x0e15)."
         return False, f"Dispositivo USB no encontrado (Vendor: 0x{id_vendor:04x}, Product: 0x{id_product:04x})."
 
+    def listar_impresoras_windows(self) -> list[str]:
+        return ["SPRT SP-POS88", "Microsoft Print to PDF"]
+
+    def probar_impresora_windows(
+        self,
+        *,
+        nombre_impresora: str | None = None,
+    ) -> tuple[bool, str]:
+        etiqueta = (nombre_impresora or "").strip() or "impresora predeterminada"
+        return True, f"Impresora de Windows '{etiqueta}' disponible para impresión RAW."
+
+    def imprimir_ticket_prueba(
+        self,
+        *,
+        modo: str,
+        nombre_comercio: str,
+        razon_social: str,
+        cuit: str,
+        domicilio: str,
+        condicion_iva: str,
+        leyenda_pie: str,
+        ancho_columnas: int = 48,
+        windows_nombre: str | None = None,
+        id_vendor: int | None = None,
+        id_product: int | None = None,
+        in_ep: int = 0x82,
+        out_ep: int = 0x01,
+        red_host: str | None = None,
+        red_puerto: int = 9100,
+        red_timeout: float = 5.0,
+    ) -> tuple[bool, str]:
+        _ = (
+            razon_social,
+            cuit,
+            domicilio,
+            condicion_iva,
+            leyenda_pie,
+            ancho_columnas,
+            id_vendor,
+            id_product,
+            in_ep,
+            out_ep,
+            red_host,
+            red_puerto,
+            red_timeout,
+        )
+        destino = windows_nombre if modo == "windows" else modo
+        return True, f"Ticket de prueba enviado a {destino} ({nombre_comercio})."
+
     def probar_impresora_red(
         self,
         *,
@@ -812,3 +861,83 @@ def test_pantalla_configurar_respaldo_bd_en_ui(
     exito, mensaje = pantalla.ejecutar_respaldo_bd()
     assert exito is True
     assert str(respaldo_falso) in mensaje
+
+
+def test_pantalla_datos_negocio_modo_windows_y_ticket_prueba(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verifica seleccion de Impresora de Windows (RAW), guardado y boton Imprimir ticket de prueba."""
+    _ = qapp
+    from uuid import uuid4
+    from configuracion import ModoImpresion
+
+    for var in (
+        "COMERCIO_NOMBRE",
+        "IMPRESORA_MODO",
+        "IMPRESORA_WINDOWS_NOMBRE",
+        "IMPRESORA_RED_HOST",
+        "IMPRESORA_USB_ID_VENDOR",
+        "IMPRESORA_USB_ID_PRODUCT",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    dir_datos = tmp_path / "datos_win_raw"
+    dir_datos.mkdir()
+    monkeypatch.setenv("INDUMENTARIA_DATOS_DIR", str(dir_datos))
+    archivo_env = dir_datos / ".env"
+    archivo_env.write_text("MODO_BD=local\nCOMERCIO_NOMBRE=MODA WIN\n", encoding="utf-8")
+
+    admin = DatosUsuario(
+        id=uuid4(),
+        identificador="admin",
+        nombre="Administrador",
+        rol=RolUsuario.ADMINISTRADOR,
+        activo=True,
+        creado_en=datetime.now(tz=ZONA_HORARIA),
+    )
+    contexto = ContextoServiciosUI(
+        gestion_usuarios=DobleGestionUsuarios(es_admin=True),  # type: ignore[arg-type]
+        gestion_catalogo=None,  # type: ignore[arg-type]
+        gestion_stock=None,  # type: ignore[arg-type]
+        gestion_caja=None,  # type: ignore[arg-type]
+        gestion_ventas=DobleGestionVentas(),  # type: ignore[arg-type]
+        consulta_informes=None,  # type: ignore[arg-type]
+        configuracion=cargar_configuracion(ruta_env=archivo_env),
+        ruta_env=archivo_env,
+    )
+
+    pantalla = PantallaConfigurarARCA(contexto, admin)
+
+    # En simulacion el boton de ticket de prueba esta deshabilitado
+    assert pantalla.boton_imprimir_ticket_prueba.isEnabled() is False
+
+    # Seleccionar modo Windows (RAW)
+    idx_win = pantalla.combo_modo_impresion.findData(ModoImpresion.WINDOWS.value)
+    assert idx_win >= 0
+    pantalla.combo_modo_impresion.setCurrentIndex(idx_win)
+    assert pantalla.combo_impresora_windows.isEnabled() is True
+    assert pantalla.boton_probar_ticketera.isEnabled() is True
+    assert pantalla.boton_imprimir_ticket_prueba.isEnabled() is True
+
+    # Elegir impresora detectada, probar conexion e imprimir ticket de prueba
+    idx_sprt = pantalla.combo_impresora_windows.findText("SPRT SP-POS88")
+    assert idx_sprt >= 0
+    pantalla.combo_impresora_windows.setCurrentIndex(idx_sprt)
+
+    ok_conn, msg_conn = pantalla.ejecutar_prueba_ticketera()
+    assert ok_conn is True
+    assert "SPRT SP-POS88" in msg_conn
+
+    ok_ticket, msg_ticket = pantalla.ejecutar_impresion_ticket_prueba()
+    assert ok_ticket is True
+    assert "SPRT SP-POS88" in msg_ticket
+    assert "MODA WIN" in msg_ticket
+
+    # Guardar en .env y verificar recarga
+    assert pantalla.ejecutar_guardado_datos_negocio() is True
+    contenido = archivo_env.read_text(encoding="utf-8")
+    assert "IMPRESORA_MODO=windows" in contenido
+    assert "IMPRESORA_WINDOWS_NOMBRE=SPRT SP-POS88" in contenido
+    assert contexto.configuracion is not None
+    assert contexto.configuracion.impresora_modo == ModoImpresion.WINDOWS
+    assert contexto.configuracion.impresora_windows_nombre == "SPRT SP-POS88"

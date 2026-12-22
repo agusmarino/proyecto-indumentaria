@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from logica.usuarios import DatosUsuario, ErrorUsuarios, RolUsuario
 from ui.contexto import ContextoServiciosUI, formatear_fecha_hora
 from ui.estilos import (
+    configurar_formulario,
     estilizar_boton,
     estilizar_tabla,
     estilizar_titulo_pantalla,
@@ -82,6 +83,7 @@ class PantallaGestionarUsuarios(QWidget):
             QHeaderView.ResizeMode.Stretch
         )
         estilizar_tabla(self.tabla_usuarios)
+        self.tabla_usuarios.setMinimumHeight(140)
         self.tabla_usuarios.itemSelectionChanged.connect(
             self._al_seleccionar_usuario
         )
@@ -92,6 +94,7 @@ class PantallaGestionarUsuarios(QWidget):
             self,
         )
         formulario = QFormLayout(grupo_form)
+        configurar_formulario(formulario)
 
         self.campo_identificador = QLineEdit(grupo_form)
         self.campo_identificador.setPlaceholderText("Identificador de acceso")

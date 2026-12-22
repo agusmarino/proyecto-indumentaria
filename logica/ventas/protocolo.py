@@ -502,6 +502,18 @@ class GestionVentas(Protocol):
         """Genera una vista previa del ticket termico con los datos comerciales ingresados."""
         ...
 
+    def listar_impresoras_windows(self) -> list[str]:
+        """Devuelve los nombres de las impresoras instaladas en Windows."""
+        ...
+
+    def probar_impresora_windows(
+        self,
+        *,
+        nombre_impresora: str | None = None,
+    ) -> tuple[bool, str]:
+        """Prueba la apertura de una impresora instalada en Windows (Spooler RAW)."""
+        ...
+
     def probar_impresora_usb(
         self,
         *,
@@ -521,6 +533,29 @@ class GestionVentas(Protocol):
         timeout: float = 5.0,
     ) -> tuple[bool, str]:
         """Prueba la comunicacion TCP/IP con una impresora termica de red."""
+        ...
+
+    def imprimir_ticket_prueba(
+        self,
+        *,
+        modo: str,
+        nombre_comercio: str,
+        razon_social: str,
+        cuit: str,
+        domicilio: str,
+        condicion_iva: str,
+        leyenda_pie: str,
+        ancho_columnas: int = 48,
+        windows_nombre: str | None = None,
+        id_vendor: int | None = None,
+        id_product: int | None = None,
+        in_ep: int = 0x82,
+        out_ep: int = 0x01,
+        red_host: str | None = None,
+        red_puerto: int = 9100,
+        red_timeout: float = 5.0,
+    ) -> tuple[bool, str]:
+        """Imprime el ticket de prueba (vista previa) en la impresora seleccionada."""
         ...
 
 

@@ -24,6 +24,7 @@ from ui.contexto import (
     parsear_decimal,
 )
 from ui.estilos import (
+    configurar_formulario,
     estilizar_boton,
     estilizar_titulo_pantalla,
     mostrar_mensaje_estado,
@@ -75,6 +76,7 @@ class PantallaAbrirCaja(QWidget):
 
         grupo_apertura = QGroupBox("Nueva jornada de caja", self)
         formulario = QFormLayout(grupo_apertura)
+        configurar_formulario(formulario)
 
         self.campo_monto_inicial = QLineEdit(grupo_apertura)
         self.campo_monto_inicial.setPlaceholderText("0.00 (opcional)")

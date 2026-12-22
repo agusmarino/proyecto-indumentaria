@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from configuracion import (
     ENTORNO_ARCA_PRODUCCION,
     ModoBaseDatos,
+    VERSION_APLICACION,
     cargar_configuracion,
 )
 from logica.caja import DatosJornadaCaja
@@ -111,13 +112,14 @@ class VentanaPrincipal(QMainWindow):
 
         aplicar_tema_aplicacion(self)
         self.setWindowTitle(
-            "Sistema de Gestion - Tienda de Indumentaria"
+            f"Sistema de Gestion - Tienda de Indumentaria (v{VERSION_APLICACION})"
         )
         self.resize(1260, 700)
         self.setMinimumSize(1024, 600)
 
         self.botones_navegacion: dict[Permiso, QPushButton] = {}
         self.pantallas_por_permiso: dict[Permiso, QWidget] = {}
+        self._contenedores_pila_por_permiso: dict[Permiso, QWidget] = {}
         self._secciones_navegacion: list[tuple[QLabel, list[QPushButton]]] = []
 
         self._construir_interfaz()
@@ -146,8 +148,8 @@ class VentanaPrincipal(QMainWindow):
         contenedor_central = QWidget(self)
         self.setCentralWidget(contenedor_central)
         diseno_raiz = QVBoxLayout(contenedor_central)
-        diseno_raiz.setContentsMargins(14, 12, 14, 12)
-        diseno_raiz.setSpacing(10)
+        diseno_raiz.setContentsMargins(8, 8, 8, 8)
+        diseno_raiz.setSpacing(8)
 
         # 1. Barra superior moderna con branding, estado de caja y ARCA
         barra_superior = QFrame(contenedor_central)
@@ -216,7 +218,7 @@ class VentanaPrincipal(QMainWindow):
         # Panel lateral con scroll para navegacion comoda
         panel_menu = QFrame(contenedor_central)
         panel_menu.setObjectName("panel_menu")
-        panel_menu.setFixedWidth(260)
+        panel_menu.setFixedWidth(220)
         diseno_panel_menu = QVBoxLayout(panel_menu)
         diseno_panel_menu.setContentsMargins(2, 4, 2, 4)
         diseno_panel_menu.setSpacing(0)
@@ -298,11 +300,21 @@ class VentanaPrincipal(QMainWindow):
             Permiso.CONFIGURAR_ARCA: self.pantalla_configurar_arca,
         }
 
-        # Registrar cada pantalla en la pila
+        # Registrar cada pantalla en la pila (envuelta en QScrollArea para pantallas compactas como 1366x768)
         for permiso, _ in TITULOS_NAVEGACION:
             pantalla = mapa_pantallas[permiso]
             self.pantallas_por_permiso[permiso] = pantalla
-            self.pila_pantallas.addWidget(pantalla)
+            if isinstance(pantalla, PantallaConfigurarARCA):
+                contenedor_pila: QWidget = pantalla
+            else:
+                scroll_pantalla = QScrollArea(self.pila_pantallas)
+                scroll_pantalla.setObjectName("area_pantalla_scroll")
+                scroll_pantalla.setWidgetResizable(True)
+                scroll_pantalla.setFrameShape(QFrame.Shape.NoFrame)
+                scroll_pantalla.setWidget(pantalla)
+                contenedor_pila = scroll_pantalla
+            self._contenedores_pila_por_permiso[permiso] = contenedor_pila
+            self.pila_pantallas.addWidget(contenedor_pila)
 
         # Construir menu estructurado en 3 secciones organizadas
         for titulo_seccion, items_seccion in SECCIONES_MENU:
@@ -380,10 +392,19 @@ class VentanaPrincipal(QMainWindow):
             self._disparar_sincronizacion_nube
         )
 
+        self.etiqueta_version = QLabel(
+            f"v{VERSION_APLICACION}", barra_inferior
+        )
+        self.etiqueta_version.setObjectName("etiqueta_version_app")
+        self.etiqueta_version.setStyleSheet(
+            "color: #64748B; font-size: 11px; font-weight: 700; padding: 0px 6px;"
+        )
+
         fila_inferior.addWidget(etiqueta_atajos)
         fila_inferior.addStretch(1)
         fila_inferior.addWidget(self.etiqueta_estado_sistema)
         fila_inferior.addWidget(self.boton_sincronizar_nube)
+        fila_inferior.addWidget(self.etiqueta_version)
         diseno_raiz.addWidget(barra_inferior)
 
     def _configurar_atajos_globales(self) -> None:
@@ -717,6 +738,9 @@ class VentanaPrincipal(QMainWindow):
     def permiso_pantalla_actual(self) -> Permiso:
         """Devuelve el Permiso asociado a la pantalla actualmente visible."""
         actual = self.pila_pantallas.currentWidget()
+        for permiso, contenedor in self._contenedores_pila_por_permiso.items():
+            if contenedor is actual:
+                return permiso
         for permiso, pantalla in self.pantallas_por_permiso.items():
             if pantalla is actual:
                 return permiso
@@ -738,7 +762,8 @@ class VentanaPrincipal(QMainWindow):
         if pantalla is None:
             return False
 
-        self.pila_pantallas.setCurrentWidget(pantalla)
+        contenedor = self._contenedores_pila_por_permiso.get(permiso, pantalla)
+        self.pila_pantallas.setCurrentWidget(contenedor)
         for p, boton in self.botones_navegacion.items():
             boton.setChecked(p == permiso)
         self._refrescar_pantalla_al_navegar(permiso)

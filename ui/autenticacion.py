@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from configuracion import VERSION_APLICACION
 from logica.usuarios import (
     DatosUsuario,
     ErrorUsuarios,
@@ -24,6 +25,7 @@ from logica.usuarios import (
 )
 from ui.estilos import (
     aplicar_tema_aplicacion,
+    configurar_formulario,
     estilizar_boton,
     estilizar_titulo_pantalla,
     mostrar_mensaje_estado,
@@ -49,7 +51,9 @@ class DialogoInicioSesion(QDialog):
         self.ultimo_mensaje: str = ""
 
         aplicar_tema_aplicacion(self)
-        self.setWindowTitle("Iniciar sesion - Sistema de Indumentaria")
+        self.setWindowTitle(
+            f"Iniciar sesion - Sistema de Indumentaria (v{VERSION_APLICACION})"
+        )
         self.setMinimumWidth(460)
         self._construir_interfaz()
 
@@ -85,6 +89,7 @@ class DialogoInicioSesion(QDialog):
 
         grupo = QGroupBox("Credenciales de usuario", contenedor)
         formulario = QFormLayout(grupo)
+        configurar_formulario(formulario)
 
         self.campo_identificador = QLineEdit(grupo)
         self.campo_identificador.setPlaceholderText("Usuario / identificador")
@@ -122,6 +127,7 @@ class DialogoInicioSesion(QDialog):
             contenedor,
         )
         formulario = QFormLayout(grupo)
+        configurar_formulario(formulario)
 
         self.campo_admin_identificador = QLineEdit(grupo)
         self.campo_admin_identificador.setPlaceholderText("Ej: admin")

@@ -48,13 +48,17 @@ from logica.ventas.impresion import (
     ComprobanteFormateado,
     DatosComercioImpresion,
     DispositivoEscpos,
+    DispositivoWindowsRaw,
     DobleImpresion,
     FormateadorComprobanteTermico,
     ImpresoraTermicaEscpos,
     crear_dispositivo_red_escpos,
     crear_dispositivo_usb_escpos,
+    crear_dispositivo_windows_escpos,
     crear_proveedor_impresion_desde_configuracion,
     generar_vista_previa_ticket,
+    listar_impresoras_windows,
+    obtener_impresora_predeterminada_windows,
 )
 from logica.ventas.protocolo import GestionVentas, Impresion
 from logica.ventas.servicio import (
@@ -68,6 +72,7 @@ __all__ = [
     "ComprobanteFormateado",
     "DatosComercioImpresion",
     "DispositivoEscpos",
+    "DispositivoWindowsRaw",
     "DobleEmisionComprobantes",
     "DobleImpresion",
     "DatosAnulacionVenta",
@@ -115,6 +120,9 @@ __all__ = [
     "TipoComprobanteVenta",
     "crear_dispositivo_red_escpos",
     "crear_dispositivo_usb_escpos",
+    "crear_dispositivo_windows_escpos",
     "crear_proveedor_impresion_desde_configuracion",
     "generar_vista_previa_ticket",
+    "listar_impresoras_windows",
+    "obtener_impresora_predeterminada_windows",
 ]

@@ -30,6 +30,7 @@ from ui.contexto import (
     solicitar_confirmacion_accion,
 )
 from ui.estilos import (
+    configurar_formulario,
     estilizar_boton,
     estilizar_tabla,
     estilizar_titulo_pantalla,
@@ -113,6 +114,7 @@ class PantallaGestionarProductos(QWidget):
             QHeaderView.ResizeMode.Stretch
         )
         estilizar_tabla(self.tabla_productos)
+        self.tabla_productos.setMinimumHeight(150)
         self.tabla_productos.itemSelectionChanged.connect(
             self._al_seleccionar_producto
         )
@@ -124,6 +126,7 @@ class PantallaGestionarProductos(QWidget):
             self,
         )
         formulario = QFormLayout(grupo_form)
+        configurar_formulario(formulario)
 
         self.campo_codigo = QLineEdit(grupo_form)
         self.campo_codigo.setPlaceholderText("Codigo unico (producto + talle)")
@@ -146,33 +149,30 @@ class PantallaGestionarProductos(QWidget):
         formulario.addRow("Precio venta ($):", self.campo_precio_venta)
 
         fila_botones = QHBoxLayout()
-        self.boton_crear = QPushButton("Dar de alta (Variante A)", grupo_form)
+        fila_botones.setSpacing(8)
+        self.boton_crear = QPushButton("Dar de alta", grupo_form)
         estilizar_boton(self.boton_crear, "exito")
         self.boton_crear.clicked.connect(self.ejecutar_alta_producto)
 
-        self.boton_modificar = QPushButton(
-            "Guardar modificacion (Variante B)", grupo_form
-        )
+        self.boton_modificar = QPushButton("Guardar cambios", grupo_form)
         estilizar_boton(self.boton_modificar, "primario")
         self.boton_modificar.clicked.connect(
             self.ejecutar_modificacion_producto
         )
 
-        self.boton_desactivar = QPushButton(
-            "Confirmar desactivacion (Variante C)", grupo_form
-        )
+        self.boton_desactivar = QPushButton("Desactivar", grupo_form)
         estilizar_boton(self.boton_desactivar, "peligro")
         self.boton_desactivar.clicked.connect(
             self.ejecutar_desactivacion_producto
         )
 
-        self.boton_reactivar = QPushButton("Reactivar producto", grupo_form)
+        self.boton_reactivar = QPushButton("Reactivar", grupo_form)
         estilizar_boton(self.boton_reactivar, "advertencia")
         self.boton_reactivar.clicked.connect(
             self.ejecutar_reactivacion_producto
         )
 
-        self.boton_limpiar = QPushButton("Limpiar / Cancelar", grupo_form)
+        self.boton_limpiar = QPushButton("Limpiar", grupo_form)
         estilizar_boton(self.boton_limpiar, "secundario")
         self.boton_limpiar.clicked.connect(self.limpiar_formulario)
 
@@ -181,6 +181,7 @@ class PantallaGestionarProductos(QWidget):
         fila_botones.addWidget(self.boton_desactivar)
         fila_botones.addWidget(self.boton_reactivar)
         fila_botones.addWidget(self.boton_limpiar)
+        fila_botones.addStretch(1)
         formulario.addRow(fila_botones)
         diseno.addWidget(grupo_form)
 

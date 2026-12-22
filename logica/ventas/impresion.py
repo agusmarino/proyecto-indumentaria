@@ -1,11 +1,13 @@
 """Implementacion de la interfaz Impresion para impresora termica USB o de red (ESC/POS 80 mm) y doble de prueba."""
 
 from collections.abc import Callable
+import ctypes
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 import importlib
 import logging
+import sys
 from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
 
@@ -542,6 +544,300 @@ def _obtener_backend_usb_libusb1() -> Any | None:
         return None
 
 
+_ERROR_USB_DRIVER_WINDOWS_HINT = (
+    " En Windows esto ocurre cuando la impresora usa el driver estándar de Windows "
+    "(funciona por fuera del programa) en lugar de WinUSB. Recomendación: en "
+    "Configuración del Sistema seleccione el modo 'Impresora de Windows (Spooler RAW)' "
+    "y elija su impresora sin instalar Zadig."
+)
+
+
+def _enriquecer_detalle_error_usb(detalle: str) -> str:
+    """Agrega una guia accionable para errores conocidos de libusb en Windows."""
+    minusculas = detalle.lower()
+    if (
+        "operation not supported" in minusculas
+        or "unimplemented on this platform" in minusculas
+    ):
+        return f"{detalle}.{_ERROR_USB_DRIVER_WINDOWS_HINT}"
+    if "no backend available" in minusculas:
+        return (
+            f"{detalle}. Verifique que libusb-1.0.dll este incluido en la "
+            "instalacion (version v0.1.1+) o cambie al modo 'Impresora de Windows (Spooler RAW)'."
+        )
+    return detalle
+
+
+def _cargar_winspool() -> Any:
+    """Carga y configura las firmas Win64 seguras de winspool.drv en Windows."""
+    if sys.platform != "win32":
+        raise ErrorImpresionComprobante(
+            "El modo 'Impresora de Windows (Spooler RAW)' solo esta disponible en Windows."
+        )
+    win_dll = ctypes.WinDLL  # type: ignore[attr-defined]
+    winspool = win_dll("winspool.drv", use_last_error=True)
+    c_void_p = ctypes.c_void_p
+    c_wchar_p = ctypes.c_wchar_p
+    c_uint32 = ctypes.c_uint32
+    c_int = ctypes.c_int
+
+    winspool.OpenPrinterW.argtypes = [c_wchar_p, ctypes.POINTER(c_void_p), c_void_p]
+    winspool.OpenPrinterW.restype = c_int
+    winspool.ClosePrinter.argtypes = [c_void_p]
+    winspool.ClosePrinter.restype = c_int
+    winspool.StartDocPrinterW.argtypes = [c_void_p, c_uint32, c_void_p]
+    winspool.StartDocPrinterW.restype = c_uint32
+    winspool.EndDocPrinter.argtypes = [c_void_p]
+    winspool.EndDocPrinter.restype = c_int
+    winspool.StartPagePrinter.argtypes = [c_void_p]
+    winspool.StartPagePrinter.restype = c_int
+    winspool.EndPagePrinter.argtypes = [c_void_p]
+    winspool.EndPagePrinter.restype = c_int
+    winspool.WritePrinter.argtypes = [
+        c_void_p,
+        ctypes.c_char_p,
+        c_uint32,
+        ctypes.POINTER(c_uint32),
+    ]
+    winspool.WritePrinter.restype = c_int
+    winspool.EnumPrintersW.argtypes = [
+        c_uint32,
+        c_wchar_p,
+        c_uint32,
+        c_void_p,
+        c_uint32,
+        ctypes.POINTER(c_uint32),
+        ctypes.POINTER(c_uint32),
+    ]
+    winspool.EnumPrintersW.restype = c_int
+    winspool.GetDefaultPrinterW.argtypes = [c_wchar_p, ctypes.POINTER(c_uint32)]
+    winspool.GetDefaultPrinterW.restype = c_int
+    return winspool
+
+
+class _DOC_INFO_1W(ctypes.Structure):
+    """Estructura DOC_INFO_1W de la API Win32 Spooler."""
+
+    _fields_ = [
+        ("pDocName", ctypes.c_wchar_p),
+        ("pOutputFile", ctypes.c_wchar_p),
+        ("pDatatype", ctypes.c_wchar_p),
+    ]
+
+
+class _PRINTER_INFO_4W(ctypes.Structure):
+    """Estructura PRINTER_INFO_4W (consulta rapida local sin consultar impresoras de red)."""
+
+    _fields_ = [
+        ("pPrinterName", ctypes.c_wchar_p),
+        ("pServerName", ctypes.c_wchar_p),
+        ("Attributes", ctypes.c_uint32),
+    ]
+
+
+def obtener_impresora_predeterminada_windows() -> str | None:
+    """Devuelve el nombre de la impresora predeterminada de Windows o None si no esta disponible."""
+    if sys.platform != "win32":
+        return None
+    try:
+        winspool = _cargar_winspool()
+        tamano = ctypes.c_uint32(0)
+        winspool.GetDefaultPrinterW(None, ctypes.byref(tamano))
+        if tamano.value == 0:
+            return None
+        buf = ctypes.create_unicode_buffer(tamano.value)
+        if winspool.GetDefaultPrinterW(buf, ctypes.byref(tamano)):
+            nombre = buf.value.strip()
+            return nombre or None
+    except Exception:
+        logger.debug(
+            "No se pudo consultar la impresora predeterminada de Windows.",
+            exc_info=True,
+        )
+    return None
+
+
+def listar_impresoras_windows() -> list[str]:
+    """Lista los nombres de las impresoras instaladas en Windows usando winspool.drv (sin dependencias externas)."""
+    if sys.platform != "win32":
+        return []
+    try:
+        winspool = _cargar_winspool()
+        flags = 0x00000002 | 0x00000004  # PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS
+        necesarios = ctypes.c_uint32(0)
+        cantidad = ctypes.c_uint32(0)
+        winspool.EnumPrintersW(
+            flags, None, 4, None, 0, ctypes.byref(necesarios), ctypes.byref(cantidad)
+        )
+        if necesarios.value == 0:
+            return []
+        buffer = ctypes.create_string_buffer(necesarios.value)
+        ok = winspool.EnumPrintersW(
+            flags,
+            None,
+            4,
+            buffer,
+            necesarios.value,
+            ctypes.byref(necesarios),
+            ctypes.byref(cantidad),
+        )
+        if not ok or cantidad.value == 0:
+            return []
+        array_info = ctypes.cast(
+            buffer, ctypes.POINTER(_PRINTER_INFO_4W * cantidad.value)
+        ).contents
+        nombres = [
+            str(info.pPrinterName).strip()
+            for info in array_info
+            if info.pPrinterName and str(info.pPrinterName).strip()
+        ]
+        return sorted(dict.fromkeys(nombres))
+    except Exception:
+        logger.debug("No se pudieron enumerar las impresoras de Windows.", exc_info=True)
+        return []
+
+
+class DispositivoWindowsRaw:
+    """Transporte ESC/POS nativo via Spooler RAW de Windows (winspool.drv) sin requerir Zadig ni WinUSB."""
+
+    _ESC_INIT_CP850: bytes = b"\x1b@\x1bt\x02"
+    _GS_CORTE_PARCIAL: bytes = b"\n\n\n\x1dV\x42\x00"
+
+    def __init__(
+        self,
+        nombre_impresora: str,
+        *,
+        nombre_documento: str = "Ticket Sistema Indumentaria",
+        codificacion: str = "cp850",
+        enviador_raw: Callable[[str, bytes, str], None] | None = None,
+    ) -> None:
+        limpio = nombre_impresora.strip()
+        if not limpio:
+            raise ErrorImpresionComprobante(
+                "Debe indicar el nombre de la impresora instalada en Windows."
+            )
+        self._nombre_impresora = limpio
+        self._nombre_documento = nombre_documento
+        self._codificacion = codificacion
+        self._enviador_raw = enviador_raw
+        self._buffer = bytearray(self._ESC_INIT_CP850)
+        self._tiene_datos = False
+
+    @property
+    def nombre_impresora(self) -> str:
+        """Nombre exacto de la impresora en el Spooler de Windows."""
+        return self._nombre_impresora
+
+    def open(self) -> None:
+        """Verifica que la impresora exista y se pueda abrir en el Spooler de Windows."""
+        if self._enviador_raw is not None:
+            return
+        winspool = _cargar_winspool()
+        handle = ctypes.c_void_p()
+        if not winspool.OpenPrinterW(
+            self._nombre_impresora, ctypes.byref(handle), None
+        ):
+            codigo_err = ctypes.get_last_error()  # type: ignore[attr-defined]
+            raise ErrorImpresionComprobante(
+                f"No se pudo abrir la impresora de Windows '{self._nombre_impresora}' "
+                f"(error Win32 {codigo_err}). Verifique que el nombre coincida con el Panel de Control."
+            )
+        winspool.ClosePrinter(handle)
+
+    def text(self, txt: str) -> None:
+        """Agrega texto codificado en pagina de codigos termica (CP850) al trabajo RAW."""
+        if not txt:
+            return
+        normalizado = txt.replace("\r\n", "\n").replace("\r", "\n")
+        self._buffer.extend(normalizado.encode(self._codificacion, errors="replace"))
+        self._tiene_datos = True
+
+    def cut(self) -> None:
+        """Agrega el comando ESC/POS de avance y corte de papel y despacha el trabajo al Spooler."""
+        self._buffer.extend(self._GS_CORTE_PARCIAL)
+        self._tiene_datos = True
+        self._despachar_buffer()
+
+    def close(self) -> None:
+        """Despacha cualquier contenido pendiente en buffer y reinicia el estado."""
+        if self._tiene_datos:
+            self._despachar_buffer()
+
+    def _despachar_buffer(self) -> None:
+        datos = bytes(self._buffer)
+        self._buffer = bytearray(self._ESC_INIT_CP850)
+        self._tiene_datos = False
+
+        if self._enviador_raw is not None:
+            self._enviador_raw(self._nombre_impresora, datos, self._nombre_documento)
+            return
+
+        winspool = _cargar_winspool()
+        get_last_error = ctypes.get_last_error  # type: ignore[attr-defined]
+        handle = ctypes.c_void_p()
+        if not winspool.OpenPrinterW(
+            self._nombre_impresora, ctypes.byref(handle), None
+        ):
+            codigo_err = get_last_error()
+            raise ErrorImpresionComprobante(
+                f"No se pudo abrir la impresora de Windows '{self._nombre_impresora}' "
+                f"(error Win32 {codigo_err})."
+            )
+        doc_iniciado = False
+        pagina_iniciada = False
+        try:
+            doc_info = _DOC_INFO_1W(
+                pDocName=self._nombre_documento,
+                pOutputFile=None,
+                pDatatype="RAW",
+            )
+            job_id = winspool.StartDocPrinterW(handle, 1, ctypes.byref(doc_info))
+            if job_id == 0:
+                codigo_err = get_last_error()
+                raise ErrorImpresionComprobante(
+                    f"Windows rechazo iniciar el trabajo RAW en '{self._nombre_impresora}' "
+                    f"(error Win32 {codigo_err})."
+                )
+            doc_iniciado = True
+            if not winspool.StartPagePrinter(handle):
+                codigo_err = get_last_error()
+                raise ErrorImpresionComprobante(
+                    f"Error al iniciar pagina RAW en '{self._nombre_impresora}' "
+                    f"(error Win32 {codigo_err})."
+                )
+            pagina_iniciada = True
+            escritos = ctypes.c_uint32(0)
+            if not winspool.WritePrinter(
+                handle, datos, len(datos), ctypes.byref(escritos)
+            ):
+                codigo_err = get_last_error()
+                raise ErrorImpresionComprobante(
+                    f"Error al enviar datos RAW a '{self._nombre_impresora}' "
+                    f"(error Win32 {codigo_err})."
+                )
+        finally:
+            if pagina_iniciada:
+                winspool.EndPagePrinter(handle)
+            if doc_iniciado:
+                winspool.EndDocPrinter(handle)
+            winspool.ClosePrinter(handle)
+
+
+def crear_dispositivo_windows_escpos(
+    *,
+    nombre_impresora: str | None = None,
+) -> DispositivoEscpos:
+    """Instancia el adaptador nativo de Spooler RAW de Windows (sin Zadig ni WinUSB)."""
+    nombre = (nombre_impresora or "").strip() or (
+        obtener_impresora_predeterminada_windows() or ""
+    )
+    if not nombre:
+        raise ErrorImpresionComprobante(
+            "No se indico el nombre de la impresora de Windows ni se encontro una impresora predeterminada."
+        )
+    return DispositivoWindowsRaw(nombre_impresora=nombre)
+
+
 def crear_dispositivo_usb_escpos(
     *,
     id_vendor: int | None,
@@ -570,13 +866,7 @@ def crear_dispositivo_usb_escpos(
         dispositivo: DispositivoEscpos = clase_usb(**kwargs_usb)
         return dispositivo
     except Exception as exc:
-        detalle = str(exc)
-        if "no backend available" in detalle.lower():
-            detalle = (
-                f"{detalle}. Verifique que libusb-1.0.dll este incluido en la "
-                "instalacion (version v0.1.1+) y que la impresora tenga asignado "
-                "el driver WinUSB mediante Zadig."
-            )
+        detalle = _enriquecer_detalle_error_usb(str(exc))
         raise ErrorImpresionComprobante(
             f"No se pudo conectar con la impresora termica USB "
             f"(vendor=0x{id_vendor:04x}, product=0x{id_product:04x}): {detalle}"
@@ -629,6 +919,7 @@ class ImpresoraTermicaEscpos:
         datos_comercio: DatosComercioImpresion | None = None,
         fabrica_dispositivo: Callable[[], DispositivoEscpos] | None = None,
         modo: ModoImpresion | None = None,
+        windows_nombre: str | None = None,
         id_vendor: int | None = None,
         id_product: int | None = None,
         in_ep: int = 0x82,
@@ -640,6 +931,15 @@ class ImpresoraTermicaEscpos:
         self._formateador = FormateadorComprobanteTermico(datos_comercio)
         if fabrica_dispositivo is not None:
             self._fabrica_dispositivo = fabrica_dispositivo
+        elif modo == ModoImpresion.WINDOWS or (
+            modo is None
+            and windows_nombre is not None
+            and red_host is None
+            and id_vendor is None
+        ):
+            self._fabrica_dispositivo = lambda: crear_dispositivo_windows_escpos(
+                nombre_impresora=windows_nombre
+            )
         elif modo == ModoImpresion.RED or (
             modo is None and red_host is not None and id_vendor is None
         ):
@@ -668,6 +968,7 @@ class ImpresoraTermicaEscpos:
             datos_comercio=DatosComercioImpresion.desde_configuracion(cfg),
             fabrica_dispositivo=fabrica_dispositivo,
             modo=cfg.impresora_modo,
+            windows_nombre=cfg.impresora_windows_nombre,
             id_vendor=cfg.impresora_usb_id_vendor,
             id_product=cfg.impresora_usb_id_product,
             in_ep=cfg.impresora_usb_in_ep,
@@ -715,8 +1016,9 @@ class ImpresoraTermicaEscpos:
         except ErrorImpresionComprobante:
             raise
         except Exception as exc:
+            detalle = _enriquecer_detalle_error_usb(str(exc))
             raise ErrorImpresionComprobante(
-                f"Fallo al enviar datos a la impresora termica: {exc}"
+                f"Fallo al enviar datos a la impresora termica: {detalle}"
             ) from exc
         finally:
             cerrar = getattr(dispositivo, "close", None)
@@ -779,14 +1081,18 @@ assert isinstance(DobleImpresion(), Impresion)
 def crear_proveedor_impresion_desde_configuracion(
     configuracion: Configuracion,
 ) -> Impresion:
-    """Construye el proveedor de impresion termica (USB o red) o el doble en memoria segun la configuracion."""
+    """Construye el proveedor de impresion termica (Windows RAW, USB o red) o el doble en memoria segun la configuracion."""
     if (
-        configuracion.impresora_modo == ModoImpresion.RED
-        and configuracion.impresora_red_host
-    ) or (
-        configuracion.impresora_modo == ModoImpresion.USB
-        and configuracion.impresora_usb_id_vendor is not None
-        and configuracion.impresora_usb_id_product is not None
+        configuracion.impresora_modo == ModoImpresion.WINDOWS
+        or (
+            configuracion.impresora_modo == ModoImpresion.RED
+            and configuracion.impresora_red_host
+        )
+        or (
+            configuracion.impresora_modo == ModoImpresion.USB
+            and configuracion.impresora_usb_id_vendor is not None
+            and configuracion.impresora_usb_id_product is not None
+        )
     ):
         return ImpresoraTermicaEscpos.desde_configuracion(configuracion)
     return DobleImpresion(

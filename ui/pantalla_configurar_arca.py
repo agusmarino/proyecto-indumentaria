@@ -37,6 +37,7 @@ from logica import crear_respaldo_base_datos
 from logica.usuarios import DatosUsuario, Permiso
 from ui.contexto import ContextoServiciosUI
 from ui.estilos import (
+    configurar_formulario,
     estilizar_boton,
     estilizar_titulo_pantalla,
     mostrar_mensaje_estado,
@@ -133,7 +134,7 @@ class PantallaConfigurarARCA(QWidget):
         grupo_datos = QGroupBox("1. Datos Comerciales para Tickets y Facturas", panel_izquierdo)
         layout_form = QFormLayout(grupo_datos)
         layout_form.setContentsMargins(14, 14, 14, 14)
-        layout_form.setSpacing(10)
+        configurar_formulario(layout_form)
 
         self.campo_nombre_fantasia = QLineEdit(grupo_datos)
         self.campo_nombre_fantasia.setPlaceholderText("Ej: TIENDA DE INDUMENTARIA")
@@ -195,11 +196,11 @@ class PantallaConfigurarARCA(QWidget):
 
         diseno_form.addWidget(grupo_datos)
 
-        # Grupo 2: Ticketera Térmica (USB o Red)
+        # Grupo 2: Ticketera Térmica (Windows RAW, USB o Red)
         grupo_impresora = QGroupBox("2. Conexión de Impresora Térmica (ESC/POS)", panel_izquierdo)
         self.layout_impresora = QFormLayout(grupo_impresora)
         self.layout_impresora.setContentsMargins(14, 14, 14, 14)
-        self.layout_impresora.setSpacing(10)
+        configurar_formulario(self.layout_impresora)
 
         self.combo_modo_impresion = QComboBox(grupo_impresora)
         self.combo_modo_impresion.addItem(
@@ -207,15 +208,44 @@ class PantallaConfigurarARCA(QWidget):
             ModoImpresion.SIMULACION.value,
         )
         self.combo_modo_impresion.addItem(
-            "Impresora Térmica USB física (ESC/POS)",
+            "Impresora Térmica USB directa (libusb / Zadig)",
             ModoImpresion.USB.value,
         )
         self.combo_modo_impresion.addItem(
             "Impresora Térmica de Red / Ethernet / Wi-Fi (ESC/POS)",
             ModoImpresion.RED.value,
         )
+        self.combo_modo_impresion.addItem(
+            "Impresora de Windows (Recomendado - Spooler RAW, sin Zadig)",
+            ModoImpresion.WINDOWS.value,
+        )
         self.combo_modo_impresion.currentIndexChanged.connect(self._al_cambiar_modo_impresion)
         self.layout_impresora.addRow("Modo de Impresión:", self.combo_modo_impresion)
+
+        self.contenedor_impresora_windows = QWidget(grupo_impresora)
+        fila_impresora_win = QHBoxLayout(self.contenedor_impresora_windows)
+        fila_impresora_win.setContentsMargins(0, 0, 0, 0)
+        fila_impresora_win.setSpacing(6)
+        self.combo_impresora_windows = QComboBox(self.contenedor_impresora_windows)
+        self.combo_impresora_windows.setEditable(True)
+        editor_win = self.combo_impresora_windows.lineEdit()
+        if editor_win is not None:
+            editor_win.setPlaceholderText(
+                "Nombre de impresora en Windows (vacío = predeterminada)"
+            )
+        self.boton_refrescar_impresoras_windows = QPushButton(
+            "↻ Detectar", self.contenedor_impresora_windows
+        )
+        estilizar_boton(self.boton_refrescar_impresoras_windows, "secundario")
+        self.boton_refrescar_impresoras_windows.clicked.connect(
+            self._recargar_impresoras_windows
+        )
+        fila_impresora_win.addWidget(self.combo_impresora_windows, stretch=1)
+        fila_impresora_win.addWidget(self.boton_refrescar_impresoras_windows)
+        self.layout_impresora.addRow(
+            "Impresora de Windows:", self.contenedor_impresora_windows
+        )
+        self._recargar_impresoras_windows()
 
         self.campo_usb_vendor = QLineEdit(grupo_impresora)
         self.campo_usb_vendor.setPlaceholderText("Ej: 0x04b8 (Epson) o 1208")
@@ -245,10 +275,19 @@ class PantallaConfigurarARCA(QWidget):
         self.layout_impresora.addRow("Puerto TCP (ESC/POS):", self.spin_red_puerto)
 
         fila_prueba_impresora = QHBoxLayout()
-        self.boton_probar_ticketera = QPushButton("🧪 Probar conexión con ticketera", grupo_impresora)
+        fila_prueba_impresora.setSpacing(8)
+        self.boton_probar_ticketera = QPushButton("🧪 Probar conexión", grupo_impresora)
         estilizar_boton(self.boton_probar_ticketera, "secundario")
         self.boton_probar_ticketera.clicked.connect(self._disparar_prueba_ticketera)
+        self.boton_imprimir_ticket_prueba = QPushButton(
+            "🖨️ Imprimir ticket de prueba", grupo_impresora
+        )
+        estilizar_boton(self.boton_imprimir_ticket_prueba, "primario")
+        self.boton_imprimir_ticket_prueba.clicked.connect(
+            self._disparar_impresion_ticket_prueba
+        )
         fila_prueba_impresora.addWidget(self.boton_probar_ticketera)
+        fila_prueba_impresora.addWidget(self.boton_imprimir_ticket_prueba)
         fila_prueba_impresora.addStretch(1)
         self.layout_impresora.addRow("", fila_prueba_impresora)
 
@@ -336,14 +375,50 @@ class PantallaConfigurarARCA(QWidget):
             self.combo_modo_impresion.currentData() or ModoImpresion.SIMULACION.value
         )
 
+    def _recargar_impresoras_windows(self) -> None:
+        """Actualiza el desplegable con las impresoras instaladas en Windows preservando la seleccion."""
+        actual = self.combo_impresora_windows.currentText().strip()
+        listar = getattr(
+            self._contexto.gestion_ventas, "listar_impresoras_windows", None
+        )
+        nombres: list[str] = []
+        if callable(listar):
+            try:
+                nombres = list(listar())
+            except Exception:
+                logger.debug(
+                    "No se pudieron listar las impresoras de Windows.", exc_info=True
+                )
+
+        self.combo_impresora_windows.blockSignals(True)
+        self.combo_impresora_windows.clear()
+        for nombre in nombres:
+            self.combo_impresora_windows.addItem(nombre)
+        if actual:
+            idx = self.combo_impresora_windows.findText(actual)
+            if idx >= 0:
+                self.combo_impresora_windows.setCurrentIndex(idx)
+            else:
+                self.combo_impresora_windows.setEditText(actual)
+        else:
+            self.combo_impresora_windows.setEditText("")
+        self.combo_impresora_windows.blockSignals(False)
+
     def _al_cambiar_modo_impresion(self, index: int) -> None:
-        """Muestra y habilita los campos de configuracion de ticketera USB o de red segun el modo."""
+        """Muestra y habilita los campos de configuracion de ticketera Windows, USB o red segun el modo."""
         modo = str(
             self.combo_modo_impresion.itemData(index)
             or ModoImpresion.SIMULACION.value
         )
+        es_windows = modo == ModoImpresion.WINDOWS.value
         es_usb = modo == ModoImpresion.USB.value
         es_red = modo == ModoImpresion.RED.value
+
+        self.combo_impresora_windows.setEnabled(es_windows)
+        self.boton_refrescar_impresoras_windows.setEnabled(es_windows)
+        self.layout_impresora.setRowVisible(
+            self.contenedor_impresora_windows, es_windows
+        )
 
         for campo_usb in (
             self.campo_usb_vendor,
@@ -361,7 +436,9 @@ class PantallaConfigurarARCA(QWidget):
             campo_red.setEnabled(es_red)
             self.layout_impresora.setRowVisible(campo_red, es_red)
 
-        self.boton_probar_ticketera.setEnabled(es_usb or es_red)
+        habilitar_pruebas = es_windows or es_usb or es_red
+        self.boton_probar_ticketera.setEnabled(habilitar_pruebas)
+        self.boton_imprimir_ticket_prueba.setEnabled(habilitar_pruebas)
 
     def _preparar_parametros_usb(self) -> tuple[int, int, int, int] | None:
         vendor_raw = self.campo_usb_vendor.text().strip()
@@ -405,6 +482,14 @@ class PantallaConfigurarARCA(QWidget):
     ) -> tuple[str, object] | None:
         """Valida parametros segun el modo y devuelve (mensaje_progreso, callable_prueba)."""
         modo = self._modo_impresion_actual()
+        if modo == ModoImpresion.WINDOWS.value:
+            nombre_win = self.combo_impresora_windows.currentText().strip() or None
+            return (
+                "Probando impresora de Windows...",
+                lambda: self._contexto.gestion_ventas.probar_impresora_windows(
+                    nombre_impresora=nombre_win
+                ),
+            )
         if modo == ModoImpresion.USB.value:
             params_usb = self._preparar_parametros_usb()
             if params_usb is None:
@@ -438,7 +523,7 @@ class PantallaConfigurarARCA(QWidget):
                 ),
             )
 
-        msg = "Seleccione modo USB o Red para probar la conexión con la ticketera."
+        msg = "Seleccione modo Windows, USB o Red para probar la conexión con la ticketera."
         mostrar_mensaje_estado(self.etiqueta_estado_negocio, msg, es_error=True)
         self.etiqueta_estado_negocio.setVisible(True)
         return None
@@ -470,19 +555,122 @@ class PantallaConfigurarARCA(QWidget):
             al_error=lambda exc: self._aplicar_resultado_prueba_ticketera(
                 False, f"Fallo al conectar con la impresora: {exc}"
             ),
-            controles_a_deshabilitar=(self.boton_probar_ticketera,),
+            controles_a_deshabilitar=(
+                self.boton_probar_ticketera,
+                self.boton_imprimir_ticket_prueba,
+            ),
             mensaje_progreso=mensaje_progreso,
             etiqueta_estado=self.etiqueta_estado_negocio,
             ejecucion_sincrona=ejecucion_sincrona,
         )
 
     def ejecutar_prueba_ticketera(self) -> tuple[bool, str]:
-        """Prueba la conexión USB o de red con la ticketera térmica especificada."""
+        """Prueba la conexión Windows, USB o de red con la ticketera térmica especificada."""
         preparado = self._construir_prueba_ticketera()
         if preparado is None:
             return False, self.etiqueta_estado_negocio.text()
         _, tarea_prueba = preparado
         exito, mensaje = tarea_prueba()  # type: ignore[operator]
+        return self._aplicar_resultado_prueba_ticketera(exito, mensaje)
+
+    def _construir_impresion_ticket_prueba(
+        self,
+    ) -> tuple[str, object] | None:
+        """Valida parametros e arma la tarea para imprimir un ticket de prueba fisico."""
+        modo = self._modo_impresion_actual()
+        windows_nombre: str | None = None
+        id_vendor: int | None = None
+        id_product: int | None = None
+        in_ep = 0x82
+        out_ep = 0x01
+        red_host: str | None = None
+        red_puerto = 9100
+        red_timeout = (
+            self._contexto.configuracion.impresora_red_timeout
+            if self._contexto.configuracion is not None
+            else 5.0
+        )
+
+        if modo == ModoImpresion.WINDOWS.value:
+            windows_nombre = self.combo_impresora_windows.currentText().strip() or None
+            mensaje_prog = "Imprimiendo ticket de prueba en impresora de Windows..."
+        elif modo == ModoImpresion.USB.value:
+            params_usb = self._preparar_parametros_usb()
+            if params_usb is None:
+                return None
+            id_vendor, id_product, in_ep, out_ep = params_usb
+            mensaje_prog = "Imprimiendo ticket de prueba por USB..."
+        elif modo == ModoImpresion.RED.value:
+            params_red = self._preparar_parametros_red()
+            if params_red is None:
+                return None
+            red_host, red_puerto = params_red
+            mensaje_prog = f"Imprimiendo ticket de prueba en {red_host}:{red_puerto}..."
+        else:
+            msg = "Seleccione modo Windows, USB o Red para imprimir un ticket de prueba."
+            mostrar_mensaje_estado(self.etiqueta_estado_negocio, msg, es_error=True)
+            self.etiqueta_estado_negocio.setVisible(True)
+            return None
+
+        datos_comercio = self._recopilar_valores_comercio()
+        ancho_columnas = self.spin_ancho_columnas.value()
+
+        return (
+            mensaje_prog,
+            lambda: self._contexto.gestion_ventas.imprimir_ticket_prueba(
+                modo=modo,
+                nombre_comercio=datos_comercio["COMERCIO_NOMBRE"],
+                razon_social=datos_comercio["COMERCIO_RAZON_SOCIAL"],
+                cuit=datos_comercio["COMERCIO_CUIT"],
+                domicilio=datos_comercio["COMERCIO_DOMICILIO"],
+                condicion_iva=datos_comercio["COMERCIO_CONDICION_IVA"],
+                leyenda_pie=datos_comercio["COMERCIO_LEYENDA_PIE"],
+                ancho_columnas=ancho_columnas,
+                windows_nombre=windows_nombre,
+                id_vendor=id_vendor,
+                id_product=id_product,
+                in_ep=in_ep,
+                out_ep=out_ep,
+                red_host=red_host,
+                red_puerto=red_puerto,
+                red_timeout=red_timeout,
+            ),
+        )
+
+    def _disparar_impresion_ticket_prueba(self) -> None:
+        preparado = self._construir_impresion_ticket_prueba()
+        if preparado is None:
+            return
+        mensaje_progreso, tarea = preparado
+        ejecucion_sincrona = (
+            None
+            if self.ejecucion_asincrona is None
+            else not self.ejecucion_asincrona
+        )
+        ejecutar_en_segundo_plano(
+            tarea,  # type: ignore[arg-type]
+            al_exito=lambda res: self._aplicar_resultado_prueba_ticketera(
+                res[0], res[1]
+            ),
+            al_error=lambda exc: self._aplicar_resultado_prueba_ticketera(
+                False, f"Fallo al imprimir el ticket de prueba: {exc}"
+            ),
+            controles_a_deshabilitar=(
+                self.boton_probar_ticketera,
+                self.boton_imprimir_ticket_prueba,
+            ),
+            mensaje_progreso=mensaje_progreso,
+            etiqueta_estado=self.etiqueta_estado_negocio,
+            ejecucion_sincrona=ejecucion_sincrona,
+        )
+
+    def ejecutar_impresion_ticket_prueba(self) -> tuple[bool, str]:
+        """Imprime el ticket de prueba en la impresora seleccionada de forma sincrona."""
+        preparado = self._construir_impresion_ticket_prueba()
+        if preparado is None:
+            return False, self.etiqueta_estado_negocio.text()
+        _, tarea = preparado
+        exito, mensaje = tarea()  # type: ignore[operator]
         return self._aplicar_resultado_prueba_ticketera(exito, mensaje)
 
     def _aplicar_resultado_respaldo_bd(
@@ -557,7 +745,7 @@ class PantallaConfigurarARCA(QWidget):
         grupo_fiscal = QGroupBox("1. Identificación Fiscal y Punto de Venta en ARCA", contenedor)
         layout_fiscal = QFormLayout(grupo_fiscal)
         layout_fiscal.setContentsMargins(14, 14, 14, 14)
-        layout_fiscal.setSpacing(10)
+        configurar_formulario(layout_fiscal)
 
         self.campo_cuit = QLineEdit(grupo_fiscal)
         self.campo_cuit.setPlaceholderText("Ej: 20-30405060-9 o 20304050609")
@@ -609,7 +797,7 @@ class PantallaConfigurarARCA(QWidget):
         grupo_cert = QGroupBox("2. Certificados Digitales (WSAA)", contenedor)
         layout_cert = QFormLayout(grupo_cert)
         layout_cert.setContentsMargins(14, 14, 14, 14)
-        layout_cert.setSpacing(10)
+        configurar_formulario(layout_cert)
 
         # Certificado .crt
         contenedor_cert = QWidget(grupo_cert)
@@ -716,9 +904,20 @@ class PantallaConfigurarARCA(QWidget):
         self.campo_leyenda_pie.setText(cfg.comercio_leyenda_pie)
         self.spin_ancho_columnas.setValue(cfg.impresora_ancho_columnas or 48)
 
-        # Conexión de ticketera (Simulación, USB o Red)
+        # Conexión de ticketera (Simulación, Windows, USB o Red)
         idx_modo = self.combo_modo_impresion.findData(cfg.impresora_modo.value)
         self.combo_modo_impresion.setCurrentIndex(idx_modo if idx_modo >= 0 else 0)
+
+        self._recargar_impresoras_windows()
+        nombre_win = cfg.impresora_windows_nombre or ""
+        if nombre_win:
+            idx_win = self.combo_impresora_windows.findText(nombre_win)
+            if idx_win >= 0:
+                self.combo_impresora_windows.setCurrentIndex(idx_win)
+            else:
+                self.combo_impresora_windows.setEditText(nombre_win)
+        else:
+            self.combo_impresora_windows.setEditText("")
 
         if cfg.impresora_usb_id_vendor is not None and cfg.impresora_usb_id_product is not None:
             self.campo_usb_vendor.setText(f"0x{cfg.impresora_usb_id_vendor:04x}")
@@ -962,7 +1161,11 @@ class PantallaConfigurarARCA(QWidget):
             "IMPRESORA_ANCHO_COLUMNAS": str(self.spin_ancho_columnas.value()),
         }
 
-        if modo == ModoImpresion.USB.value:
+        if modo == ModoImpresion.WINDOWS.value:
+            valores["IMPRESORA_WINDOWS_NOMBRE"] = (
+                self.combo_impresora_windows.currentText().strip()
+            )
+        elif modo == ModoImpresion.USB.value:
             vendor_raw = self.campo_usb_vendor.text().strip()
             product_raw = self.campo_usb_product.text().strip()
             in_ep_raw = self.campo_usb_in_ep.text().strip() or "0x82"

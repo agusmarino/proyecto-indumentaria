@@ -294,8 +294,9 @@ begin
     'COMERCIO_CONDICION_IVA=IVA Responsable Inscripto' + NL +
     'COMERCIO_LEYENDA_PIE=Gracias por su compra - Cambios con etiqueta y comprobante' + NL +
     NL +
-    '# Impresora termica ESC/POS (rollo 80 mm / 48 columnas; modo: "simulacion", "usb" o "red")' + NL +
+    '# Impresora termica ESC/POS (rollo 80 mm / 48 columnas; modo: "simulacion", "windows", "usb" o "red")' + NL +
     'IMPRESORA_MODO=usb' + NL +
+    'IMPRESORA_WINDOWS_NOMBRE=' + NL +
     'IMPRESORA_USB_ID_VENDOR=0x0483' + NL +
     'IMPRESORA_USB_ID_PRODUCT=0x5720' + NL +
     'IMPRESORA_USB_IN_EP=0x81' + NL +

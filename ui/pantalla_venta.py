@@ -59,6 +59,7 @@ from ui.contexto import (
     resolver_codigo_desde_entrada_catalogo,
 )
 from ui.estilos import (
+    configurar_formulario,
     estilizar_boton,
     estilizar_tabla,
     estilizar_titulo_pantalla,
@@ -108,6 +109,7 @@ class PantallaRealizarVenta(QWidget):
             "Atajos: [F2] Codigo | [F4] Ticket | [F5] Factura B | [F6] Pago | [Supr] Quitar | [F10/Ctrl+Enter] Confirmar | [Esc] Cancelar"
         )
         leyenda_atajos.setProperty("rol", "subtitulo_atajos")
+        leyenda_atajos.setWordWrap(True)
         fila_cabecera.addWidget(titulo)
         fila_cabecera.addStretch(1)
         fila_cabecera.addWidget(leyenda_atajos)
@@ -211,6 +213,7 @@ class PantallaRealizarVenta(QWidget):
             QHeaderView.ResizeMode.Stretch
         )
         estilizar_tabla(self.tabla_items)
+        self.tabla_items.setMinimumHeight(130)
         self.tabla_items.itemSelectionChanged.connect(
             self._al_seleccionar_item_venta
         )
@@ -246,6 +249,7 @@ class PantallaRealizarVenta(QWidget):
         # Columna izquierda: Comprobante y descuento
         grupo_comprobante = QGroupBox("2. Comprobante y descuento", self)
         form_comp = QFormLayout(grupo_comprobante)
+        configurar_formulario(form_comp)
 
         self.combo_comprobante = QComboBox(grupo_comprobante)
         for tipo in TipoComprobanteVenta:
@@ -292,13 +296,15 @@ class PantallaRealizarVenta(QWidget):
         form_comp.addRow("Tipo Doc.:", self.combo_doc_tipo)
         form_comp.addRow("Nro. Doc.:", self.campo_doc_nro)
         form_comp.addRow("Descuento global:", fila_descuento)
-        fila_media.addWidget(grupo_comprobante, stretch=1)
+        fila_media.addWidget(grupo_comprobante, stretch=4)
 
         # Columna derecha: Pagos multiples (Subfuncion 6.14)
         grupo_pagos = QGroupBox("3. Registrar pagos (F6)", self)
         diseno_pagos = QVBoxLayout(grupo_pagos)
+        diseno_pagos.setSpacing(6)
 
-        fila_nuevo_pago = QHBoxLayout()
+        fila_nuevo_pago_inputs = QHBoxLayout()
+        fila_nuevo_pago_inputs.setSpacing(6)
         self.combo_medio_pago = QComboBox(grupo_pagos)
         for medio in MEDIOS_PAGO_VENTA:
             self.combo_medio_pago.addItem(
@@ -317,6 +323,13 @@ class PantallaRealizarVenta(QWidget):
             self.agregar_pago_desde_campo
         )
 
+        fila_nuevo_pago_inputs.addWidget(self.combo_medio_pago, stretch=2)
+        fila_nuevo_pago_inputs.addWidget(self.combo_promocion, stretch=2)
+        fila_nuevo_pago_inputs.addWidget(self.campo_importe_pago, stretch=2)
+        diseno_pagos.addLayout(fila_nuevo_pago_inputs)
+
+        fila_nuevo_pago_botones = QHBoxLayout()
+        fila_nuevo_pago_botones.setSpacing(6)
         self.boton_agregar_pago = QPushButton("Agregar pago", grupo_pagos)
         estilizar_boton(self.boton_agregar_pago, "exito")
         self.boton_agregar_pago.clicked.connect(self.agregar_pago_desde_campo)
@@ -329,13 +342,11 @@ class PantallaRealizarVenta(QWidget):
         estilizar_boton(self.boton_limpiar_pagos, "secundario")
         self.boton_limpiar_pagos.clicked.connect(self.limpiar_pagos_venta)
 
-        fila_nuevo_pago.addWidget(self.combo_medio_pago)
-        fila_nuevo_pago.addWidget(self.combo_promocion)
-        fila_nuevo_pago.addWidget(self.campo_importe_pago, stretch=1)
-        fila_nuevo_pago.addWidget(self.boton_agregar_pago)
-        fila_nuevo_pago.addWidget(self.boton_quitar_pago)
-        fila_nuevo_pago.addWidget(self.boton_limpiar_pagos)
-        diseno_pagos.addLayout(fila_nuevo_pago)
+        fila_nuevo_pago_botones.addWidget(self.boton_agregar_pago)
+        fila_nuevo_pago_botones.addWidget(self.boton_quitar_pago)
+        fila_nuevo_pago_botones.addWidget(self.boton_limpiar_pagos)
+        fila_nuevo_pago_botones.addStretch(1)
+        diseno_pagos.addLayout(fila_nuevo_pago_botones)
 
         self.tabla_pagos = QTableWidget(0, 2, grupo_pagos)
         self.tabla_pagos.setHorizontalHeaderLabels(["Medio de pago", "Importe"])
@@ -348,10 +359,11 @@ class PantallaRealizarVenta(QWidget):
         self.tabla_pagos.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
-        self.tabla_pagos.setMaximumHeight(110)
+        self.tabla_pagos.setMinimumHeight(95)
+        self.tabla_pagos.setMaximumHeight(130)
         estilizar_tabla(self.tabla_pagos)
         diseno_pagos.addWidget(self.tabla_pagos)
-        fila_media.addWidget(grupo_pagos, stretch=1)
+        fila_media.addWidget(grupo_pagos, stretch=5)
 
         diseno.addLayout(fila_media)
 
@@ -390,6 +402,7 @@ class PantallaRealizarVenta(QWidget):
             "Total: $ 0.00 | Pagado: $ 0.00 | Pendiente: $ 0.00", self
         )
         self.etiqueta_resumen_totales.setProperty("rol", "banner_totales")
+        self.etiqueta_resumen_totales.setWordWrap(True)
 
         self.boton_confirmar_venta = QPushButton(
             "Confirmar venta (F10)", self

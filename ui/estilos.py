@@ -3,7 +3,14 @@
 from typing import Literal
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QTableWidget, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QFormLayout,
+    QLabel,
+    QPushButton,
+    QTableWidget,
+    QWidget,
+)
 
 VarianteBoton = Literal[
     "primario",
@@ -58,8 +65,8 @@ QLabel[rol="banner_totales"] {
     color: #1E3A8A;
     border: 1.5px solid #93C5FD;
     border-radius: 10px;
-    padding: 10px 16px;
-    font-size: 15px;
+    padding: 8px 12px;
+    font-size: 14px;
     font-weight: 700;
 }
 
@@ -68,8 +75,9 @@ QLabel[rol="badge_saldo"] {
     color: #065F46;
     border: 1.5px solid #6EE7B7;
     border-radius: 8px;
-    padding: 6px 12px;
-    font-size: 14px;
+    padding: 5px 10px;
+    min-height: 22px;
+    font-size: 13px;
     font-weight: 700;
 }
 
@@ -154,7 +162,7 @@ QFrame#panel_menu {
     padding: 4px;
 }
 
-QScrollArea#area_menu_scroll {
+QScrollArea#area_menu_scroll, QScrollArea#area_pantalla_scroll {
     background-color: transparent;
     border: none;
 }
@@ -204,8 +212,8 @@ QGroupBox {
     background-color: #FFFFFF;
     border: 1.5px solid #E2E8F0;
     border-radius: 12px;
-    margin-top: 14px;
-    padding: 14px 12px 10px 12px;
+    margin-top: 12px;
+    padding: 18px 12px 10px 12px;
     font-size: 13px;
     font-weight: 700;
     color: #1E293B;
@@ -230,7 +238,7 @@ QLineEdit, QComboBox, QSpinBox, QDateEdit {
     color: #0F172A;
     border: 1.5px solid #CBD5E1;
     border-radius: 8px;
-    padding: 7px 12px;
+    padding: 5px 10px;
     min-height: 22px;
     font-size: 13px;
     selection-background-color: #2563EB;
@@ -256,11 +264,11 @@ QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDateEdit:disabled {
 QComboBox::drop-down {
     subcontrol-origin: padding;
     subcontrol-position: top right;
-    width: 28px;
+    width: 24px;
     border-left: 1px solid #CBD5E1;
-    border-top-right-radius: 8px;
-    border-bottom-right-radius: 8px;
-    background-color: #F1F5F9;
+    border-top-right-radius: 7px;
+    border-bottom-right-radius: 7px;
+    background-color: transparent;
 }
 
 QComboBox QAbstractItemView {
@@ -306,8 +314,8 @@ QPushButton {
     color: #FFFFFF;
     border: none;
     border-radius: 10px;
-    padding: 9px 18px;
-    min-height: 22px;
+    padding: 6px 14px;
+    min-height: 20px;
     font-size: 13px;
     font-weight: 700;
 }
@@ -530,12 +538,25 @@ ESTILO_MENSAJE_ADVERTENCIA: str = (
 
 
 def aplicar_tema_aplicacion(destino: QWidget | QApplication | None = None) -> None:
-    """Aplica la hoja de estilos clara moderna a la QApplication activa o a un widget raiz."""
+    """Aplica el estilo Fusion y la hoja de estilos clara moderna a la QApplication activa o widget raiz."""
     app = QApplication.instance()
-    if isinstance(app, QApplication) and app.styleSheet() != HOJA_ESTILOS_CLARA:
-        app.setStyleSheet(HOJA_ESTILOS_CLARA)
+    if isinstance(app, QApplication):
+        estilo_actual = app.style()
+        if estilo_actual is None or estilo_actual.objectName().lower() != "fusion":
+            app.setStyle("Fusion")
+        if app.styleSheet() != HOJA_ESTILOS_CLARA:
+            app.setStyleSheet(HOJA_ESTILOS_CLARA)
     if isinstance(destino, QWidget) and not isinstance(app, QApplication):
         destino.setStyleSheet(HOJA_ESTILOS_CLARA)
+
+
+def configurar_formulario(formulario: QFormLayout) -> None:
+    """Estandariza el espaciado y crecimiento de campos en QFormLayout para evitar superposiciones."""
+    formulario.setVerticalSpacing(8)
+    formulario.setHorizontalSpacing(10)
+    formulario.setFieldGrowthPolicy(
+        QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow
+    )
 
 
 def estilizar_boton(

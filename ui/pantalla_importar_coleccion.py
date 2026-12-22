@@ -25,6 +25,7 @@ from logica.catalogo import ResumenImportacion
 from logica.usuarios import DatosUsuario
 from ui.contexto import ContextoServiciosUI
 from ui.estilos import (
+    configurar_formulario,
     estilizar_boton,
     estilizar_tabla,
     estilizar_titulo_pantalla,
@@ -66,6 +67,7 @@ class PantallaImportarColeccion(QWidget):
             "Seleccion de archivo de coleccion (TXT ancho fijo / CSV)", self
         )
         formulario = QFormLayout(grupo_archivo)
+        configurar_formulario(formulario)
 
         fila_ruta = QHBoxLayout()
         self.campo_ruta_archivo = QLineEdit(grupo_archivo)

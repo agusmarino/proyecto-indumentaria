@@ -217,6 +217,31 @@ class _BaseServicioVentas:
                         exc_info=True,
                     )
 
+    def listar_impresoras_windows(self) -> list[str]:
+        """Devuelve los nombres de las impresoras instaladas en el sistema Windows."""
+        from logica.ventas.impresion import listar_impresoras_windows
+
+        return listar_impresoras_windows()
+
+    def probar_impresora_windows(
+        self,
+        *,
+        nombre_impresora: str | None = None,
+    ) -> tuple[bool, str]:
+        """Prueba la apertura de una impresora instalada en Windows (Spooler RAW)."""
+        from logica.ventas.impresion import crear_dispositivo_windows_escpos
+
+        etiqueta = (nombre_impresora or "").strip() or "impresora predeterminada"
+        return self._probar_dispositivo_escpos(
+            lambda: crear_dispositivo_windows_escpos(
+                nombre_impresora=nombre_impresora
+            ),
+            mensaje_exito=(
+                f"Impresora de Windows '{etiqueta}' disponible para impresión RAW."
+            ),
+            prefijo_error="Fallo al abrir la impresora de Windows",
+        )
+
     def probar_impresora_usb(
         self,
         *,
@@ -265,6 +290,103 @@ class _BaseServicioVentas:
             ),
             prefijo_error="Fallo al conectar con la impresora de red",
         )
+
+    def imprimir_ticket_prueba(
+        self,
+        *,
+        modo: str,
+        nombre_comercio: str,
+        razon_social: str,
+        cuit: str,
+        domicilio: str,
+        condicion_iva: str,
+        leyenda_pie: str,
+        ancho_columnas: int = 48,
+        windows_nombre: str | None = None,
+        id_vendor: int | None = None,
+        id_product: int | None = None,
+        in_ep: int = 0x82,
+        out_ep: int = 0x01,
+        red_host: str | None = None,
+        red_puerto: int = 9100,
+        red_timeout: float = 5.0,
+    ) -> tuple[bool, str]:
+        """Imprime el ticket de prueba (vista previa) en la impresora indicada."""
+        from configuracion import ModoImpresion
+        from logica.ventas.impresion import (
+            DatosComercioImpresion,
+            DispositivoEscpos,
+            ErrorImpresionComprobante,
+            _enriquecer_detalle_error_usb,
+            crear_dispositivo_red_escpos,
+            crear_dispositivo_usb_escpos,
+            crear_dispositivo_windows_escpos,
+            generar_vista_previa_ticket,
+        )
+
+        datos_comercio = DatosComercioImpresion(
+            nombre_comercio=nombre_comercio,
+            razon_social=razon_social,
+            cuit=cuit,
+            domicilio=domicilio,
+            condicion_iva=condicion_iva,
+            leyenda_pie=leyenda_pie,
+            ancho_columnas=ancho_columnas,
+        )
+        texto_prueba = generar_vista_previa_ticket(datos_comercio)
+
+        modo_norm = modo.strip().lower()
+        dispositivo: DispositivoEscpos | None = None
+        try:
+            if modo_norm == ModoImpresion.WINDOWS.value:
+                dispositivo = crear_dispositivo_windows_escpos(
+                    nombre_impresora=windows_nombre
+                )
+                destino_lbl = (windows_nombre or "").strip() or "impresora predeterminada"
+            elif modo_norm == ModoImpresion.USB.value:
+                dispositivo = crear_dispositivo_usb_escpos(
+                    id_vendor=id_vendor,
+                    id_product=id_product,
+                    in_ep=in_ep,
+                    out_ep=out_ep,
+                )
+                destino_lbl = (
+                    f"USB 0x{(id_vendor or 0):04x}:0x{(id_product or 0):04x}"
+                )
+            elif modo_norm == ModoImpresion.RED.value:
+                dispositivo = crear_dispositivo_red_escpos(
+                    host=red_host,
+                    port=red_puerto,
+                    timeout=red_timeout,
+                )
+                destino_lbl = f"Red {(red_host or '').strip()}:{red_puerto}"
+            else:
+                return (
+                    False,
+                    "Seleccione modo Windows, USB o Red para imprimir un ticket de prueba.",
+                )
+
+            dispositivo.text(texto_prueba)
+            dispositivo.cut()
+            return (
+                True,
+                f"Ticket de prueba enviado correctamente a la impresora ({destino_lbl}).",
+            )
+        except ErrorImpresionComprobante as exc:
+            return False, str(exc)
+        except Exception as exc:
+            detalle = _enriquecer_detalle_error_usb(str(exc))
+            return False, f"Fallo al imprimir el ticket de prueba: {detalle}"
+        finally:
+            cerrar = getattr(dispositivo, "close", None)
+            if callable(cerrar):
+                try:
+                    cerrar()
+                except Exception:
+                    logger.debug(
+                        "Error menor al cerrar la impresora tras ticket de prueba.",
+                        exc_info=True,
+                    )
 
     def emitir_nota_credito_fiscal(
         self,

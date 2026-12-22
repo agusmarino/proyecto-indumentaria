@@ -1096,3 +1096,137 @@ def test_advertencia_impresion_visible_en_ui_cuando_falla_impresora(
     pantalla_anular._procesar_exito_anulacion(anulacion_con_aviso)
     assert "Impresora sin papel" in pantalla_anular.ultimo_mensaje
     assert pantalla_anular.etiqueta_estado.styleSheet() == ESTILO_MENSAJE_ADVERTENCIA
+
+
+def test_dispositivo_windows_raw_y_configuracion_modo_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifica el transporte Spooler RAW (ESC @ + CP850 + corte) y la carga de IMPRESORA_MODO=windows."""
+    from configuracion import ModoImpresion, cargar_configuracion
+    from logica.ventas.impresion import (
+        DispositivoWindowsRaw,
+        _enriquecer_detalle_error_usb,
+        crear_proveedor_impresion_desde_configuracion,
+    )
+
+    enviados: list[tuple[str, bytes, str]] = []
+    disp = DispositivoWindowsRaw(
+        "SPRT SP-POS88",
+        enviador_raw=lambda nombre, payload, doc: enviados.append((nombre, payload, doc)),
+    )
+    disp.open()
+    disp.text("TIENDA INDUMENTARIA\nAño ñ áéíóú\n")
+    disp.cut()
+    disp.close()
+
+    assert len(enviados) == 1
+    nombre_env, datos_env, _doc = enviados[0]
+    assert nombre_env == "SPRT SP-POS88"
+    assert datos_env.startswith(b"\x1b@\x1bt\x02")
+    assert datos_env.endswith(b"\n\n\n\x1dV\x42\x00")
+    assert "Año ñ áéíóú".encode("cp850") in datos_env
+
+    # Error libusb en Windows cuando usa driver estandar se enriquece con recomendacion accionable
+    detalle_enriq = _enriquecer_detalle_error_usb(
+        "Operation not supported or unimplemented on this platform"
+    )
+    assert "Spooler RAW" in detalle_enriq
+    assert "sin instalar Zadig" in detalle_enriq
+
+    # Carga de configuracion con IMPRESORA_MODO=windows
+    monkeypatch.setenv("IMPRESORA_MODO", "windows")
+    monkeypatch.setenv("IMPRESORA_WINDOWS_NOMBRE", "SPRT SP-POS88")
+    monkeypatch.delenv("IMPRESORA_RED_HOST", raising=False)
+    monkeypatch.delenv("IMPRESORA_USB_ID_VENDOR", raising=False)
+    monkeypatch.delenv("IMPRESORA_USB_ID_PRODUCT", raising=False)
+    cfg = cargar_configuracion()
+    assert cfg.impresora_modo == ModoImpresion.WINDOWS
+    assert cfg.impresora_windows_nombre == "SPRT SP-POS88"
+    proveedor = crear_proveedor_impresion_desde_configuracion(cfg)
+    assert isinstance(proveedor, ImpresoraTermicaEscpos)
+
+    # Autodeteccion prioriza IMPRESORA_WINDOWS_NOMBRE si IMPRESORA_MODO no esta definido
+    monkeypatch.delenv("IMPRESORA_MODO", raising=False)
+    cfg_auto = cargar_configuracion()
+    assert cfg_auto.impresora_modo == ModoImpresion.WINDOWS
+
+
+def test_servicio_ventas_imprimir_ticket_prueba_windows_usb_y_red(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifica que ServicioVentas.imprimir_ticket_prueba envie texto y corte al transporte seleccionado."""
+    import logica.ventas.impresion as modulo_imp
+
+    class _DobleDispositivo:
+        def __init__(self) -> None:
+            self.textos: list[str] = []
+            self.cortes: int = 0
+            self.cerrado: bool = False
+
+        def text(self, txt: str) -> None:
+            self.textos.append(txt)
+
+        def cut(self) -> None:
+            self.cortes += 1
+
+        def close(self) -> None:
+            self.cerrado = True
+
+    disp_win = _DobleDispositivo()
+    disp_usb = _DobleDispositivo()
+    disp_red = _DobleDispositivo()
+    monkeypatch.setattr(
+        modulo_imp,
+        "crear_dispositivo_windows_escpos",
+        lambda **_kw: disp_win,
+    )
+    monkeypatch.setattr(
+        modulo_imp,
+        "crear_dispositivo_usb_escpos",
+        lambda **_kw: disp_usb,
+    )
+    monkeypatch.setattr(
+        modulo_imp,
+        "crear_dispositivo_red_escpos",
+        lambda **_kw: disp_red,
+    )
+
+    servicio = ServicioVentas(
+        persistencia=None,  # type: ignore[arg-type]
+        gestion_usuarios=None,  # type: ignore[arg-type]
+        gestion_catalogo=None,  # type: ignore[arg-type]
+        gestion_stock=None,  # type: ignore[arg-type]
+        gestion_caja=None,  # type: ignore[arg-type]
+    )
+    comunes = {
+        "nombre_comercio": "TIENDA TEST",
+        "razon_social": "Tienda Test S.R.L.",
+        "cuit": "30-11223344-5",
+        "domicilio": "Av. Prueba 123",
+        "condicion_iva": "IVA Responsable Inscripto",
+        "leyenda_pie": "Gracias",
+        "ancho_columnas": 48,
+    }
+
+    ok_w, msg_w = servicio.imprimir_ticket_prueba(
+        modo="windows", windows_nombre="POS-80", **comunes
+    )
+    assert ok_w is True
+    assert "POS-80" in msg_w
+    assert disp_win.cortes == 1 and disp_win.cerrado is True
+    assert "TIENDA TEST" in disp_win.textos[0]
+
+    ok_u, _ = servicio.imprimir_ticket_prueba(
+        modo="usb", id_vendor=0x0483, id_product=0x5720, **comunes
+    )
+    assert ok_u is True
+    assert disp_usb.cortes == 1 and disp_usb.cerrado is True
+
+    ok_r, _ = servicio.imprimir_ticket_prueba(
+        modo="red", red_host="192.168.1.50", red_puerto=9100, **comunes
+    )
+    assert ok_r is True
+    assert disp_red.cortes == 1 and disp_red.cerrado is True
+
+    ok_sim, _ = servicio.imprimir_ticket_prueba(modo="simulacion", **comunes)
+    assert ok_sim is False

@@ -34,6 +34,7 @@ from ui.contexto import (
     parsear_decimal,
 )
 from ui.estilos import (
+    configurar_formulario,
     estilizar_boton,
     estilizar_tabla,
     estilizar_titulo_pantalla,
@@ -123,6 +124,7 @@ class PantallaGestionarPromociones(QWidget):
             QHeaderView.ResizeMode.Stretch
         )
         estilizar_tabla(self.tabla_promociones)
+        self.tabla_promociones.setMinimumHeight(140)
         self.tabla_promociones.itemSelectionChanged.connect(
             self._al_seleccionar_promocion
         )
@@ -133,6 +135,7 @@ class PantallaGestionarPromociones(QWidget):
             self,
         )
         formulario = QFormLayout(grupo_form)
+        configurar_formulario(formulario)
 
         self.campo_nombre = QLineEdit(grupo_form)
         self.campo_nombre.setPlaceholderText(

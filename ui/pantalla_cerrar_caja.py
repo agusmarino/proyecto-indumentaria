@@ -36,6 +36,7 @@ from ui.contexto import (
     solicitar_confirmacion_accion,
 )
 from ui.estilos import (
+    configurar_formulario,
     estilizar_boton,
     estilizar_tabla,
     estilizar_titulo_pantalla,
@@ -101,6 +102,7 @@ class PantallaCerrarCaja(QWidget):
             "2. Ingresar montos contados por medio de pago", self
         )
         formulario = QFormLayout(grupo_contado)
+        configurar_formulario(formulario)
         self.campos_contado: dict[MedioPago, QLineEdit] = {}
         self.etiquetas_esperado: dict[MedioPago, QLabel] = {}
 
@@ -110,6 +112,7 @@ class PantallaCerrarCaja(QWidget):
             campo.setPlaceholderText("0.00")
             campo.setText("0.00")
             etiqueta_esp = QLabel("Esperado: -", grupo_contado)
+            etiqueta_esp.setMinimumWidth(150)
             fila_medio.addWidget(campo, stretch=1)
             fila_medio.addWidget(etiqueta_esp)
             formulario.addRow(f"{etiqueta_medio_pago(medio)} ($):", fila_medio)
@@ -145,10 +148,12 @@ class PantallaCerrarCaja(QWidget):
             QHeaderView.ResizeMode.Stretch
         )
         estilizar_tabla(self.tabla_arqueo)
+        self.tabla_arqueo.setMinimumHeight(140)
         diseno.addWidget(self.tabla_arqueo, stretch=1)
 
         self.etiqueta_totales = QLabel("", self)
         self.etiqueta_totales.setProperty("rol", "banner_totales")
+        self.etiqueta_totales.setWordWrap(True)
         diseno.addWidget(self.etiqueta_totales)
 
         self.etiqueta_estado = QLabel("", self)

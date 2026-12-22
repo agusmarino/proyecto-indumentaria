@@ -32,6 +32,7 @@ from ui.contexto import (
     parsear_entero,
 )
 from ui.estilos import (
+    configurar_formulario,
     estilizar_boton,
     estilizar_tabla,
     estilizar_titulo_pantalla,
@@ -80,6 +81,7 @@ class PantallaAjustarStock(QWidget):
             self,
         )
         form_ind = QFormLayout(grupo_individual)
+        configurar_formulario(form_ind)
 
         fila_codigo = QHBoxLayout()
         self.campo_codigo = QLineEdit(grupo_individual)
@@ -99,6 +101,8 @@ class PantallaAjustarStock(QWidget):
             "Stock actual: -", grupo_individual
         )
         self.etiqueta_detalle_producto.setProperty("rol", "badge_saldo")
+        self.etiqueta_detalle_producto.setWordWrap(True)
+        self.etiqueta_detalle_producto.setMinimumHeight(34)
 
         self.campo_cantidad_nueva = QLineEdit(grupo_individual)
         self.campo_cantidad_nueva.setPlaceholderText(
@@ -184,6 +188,7 @@ class PantallaAjustarStock(QWidget):
             QHeaderView.ResizeMode.Stretch
         )
         estilizar_tabla(self.tabla_lote)
+        self.tabla_lote.setMinimumHeight(130)
         diseno_lote.addWidget(self.tabla_lote)
 
         fila_acciones_lote = QHBoxLayout()

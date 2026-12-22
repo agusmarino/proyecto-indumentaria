@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 
 ZONA_HORARIA = ZoneInfo("America/Argentina/Buenos_Aires")
 NOMBRE_CARPETA_DATOS = "SistemaIndumentaria"
+VERSION_APLICACION = "0.1.2"
 
 ENTORNO_ARCA_HOMOLOGACION = "homologacion"
 ENTORNO_ARCA_PRODUCCION = "produccion"
@@ -33,6 +34,7 @@ class ModoImpresion(StrEnum):
     """Modos posibles de transporte para la impresora termica."""
 
     SIMULACION = "simulacion"
+    WINDOWS = "windows"
     USB = "usb"
     RED = "red"
 
@@ -63,6 +65,7 @@ class Configuracion:
         "Gracias por su compra - Cambios con etiqueta y comprobante"
     )
     impresora_modo: ModoImpresion = ModoImpresion.SIMULACION
+    impresora_windows_nombre: str | None = None
     impresora_usb_id_vendor: int | None = None
     impresora_usb_id_product: int | None = None
     impresora_usb_in_ep: int = 0x82
@@ -374,6 +377,9 @@ def cargar_configuracion(
                 "El valor de IMPRESORA_ANCHO_COLUMNAS debe ser al menos 24."
             )
 
+    windows_nombre_raw = os.getenv("IMPRESORA_WINDOWS_NOMBRE", "").strip()
+    impresora_windows_nombre = windows_nombre_raw if windows_nombre_raw else None
+
     red_host_raw = os.getenv("IMPRESORA_RED_HOST", "").strip()
     impresora_red_host = red_host_raw if red_host_raw else None
 
@@ -414,6 +420,8 @@ def cargar_configuracion(
                 f"Modo de impresion invalido: '{modo_impresion_raw}'. "
                 f"Valores permitidos: {[m.value for m in ModoImpresion]}"
             ) from exc
+    elif impresora_windows_nombre is not None:
+        impresora_modo = ModoImpresion.WINDOWS
     elif impresora_red_host is not None:
         impresora_modo = ModoImpresion.RED
     elif (
@@ -445,6 +453,7 @@ def cargar_configuracion(
         comercio_condicion_iva=comercio_condicion_iva,
         comercio_leyenda_pie=comercio_leyenda_pie,
         impresora_modo=impresora_modo,
+        impresora_windows_nombre=impresora_windows_nombre,
         impresora_usb_id_vendor=impresora_usb_id_vendor,
         impresora_usb_id_product=impresora_usb_id_product,
         impresora_usb_in_ep=impresora_usb_in_ep,

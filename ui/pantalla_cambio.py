@@ -65,6 +65,7 @@ from ui.contexto import (
     resolver_codigo_desde_entrada_catalogo,
 )
 from ui.estilos import (
+    configurar_formulario,
     estilizar_boton,
     estilizar_tabla,
     estilizar_titulo_pantalla,
@@ -154,8 +155,8 @@ class PantallaRealizarCambio(QWidget):
         fila_busqueda.addWidget(self.campo_nro_comprobante)
         fila_busqueda.addWidget(self.campo_id_venta_origen, stretch=1)
         fila_busqueda.addWidget(self.boton_buscar_venta)
-        fila_busqueda.addWidget(self.casilla_anterior_sistema)
         diseno_origen.addLayout(fila_busqueda)
+        diseno_origen.addWidget(self.casilla_anterior_sistema)
 
         self.tabla_items_origen = QTableWidget(0, 5, grupo_origen)
         self.tabla_items_origen.setHorizontalHeaderLabels(
@@ -176,7 +177,8 @@ class PantallaRealizarCambio(QWidget):
         self.tabla_items_origen.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
-        self.tabla_items_origen.setMaximumHeight(110)
+        self.tabla_items_origen.setMinimumHeight(95)
+        self.tabla_items_origen.setMaximumHeight(130)
         estilizar_tabla(self.tabla_items_origen)
         self.tabla_items_origen.itemSelectionChanged.connect(
             self._al_seleccionar_fila_origen
@@ -210,6 +212,7 @@ class PantallaRealizarCambio(QWidget):
             "Saldo a favor: $ 0.00", grupo_origen
         )
         self.etiqueta_saldo_favor.setProperty("rol", "badge_saldo")
+        self.etiqueta_saldo_favor.setMinimumHeight(32)
 
         fila_prenda_devuelta.addWidget(
             QLabel("Prenda a devolver:", grupo_origen)
@@ -280,7 +283,8 @@ class PantallaRealizarCambio(QWidget):
         self.tabla_items_nuevos.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
-        self.tabla_items_nuevos.setMaximumHeight(120)
+        self.tabla_items_nuevos.setMinimumHeight(105)
+        self.tabla_items_nuevos.setMaximumHeight(140)
         estilizar_tabla(self.tabla_items_nuevos)
         self.tabla_items_nuevos.itemSelectionChanged.connect(
             self._al_seleccionar_item_nuevo_cambio
@@ -319,6 +323,7 @@ class PantallaRealizarCambio(QWidget):
 
         grupo_comp_cambio = QGroupBox("3. Comprobante nueva venta", self)
         form_comp = QFormLayout(grupo_comp_cambio)
+        configurar_formulario(form_comp)
         self.combo_comprobante_cambio = QComboBox(grupo_comp_cambio)
         for tipo in TipoComprobanteVenta:
             self.combo_comprobante_cambio.addItem(
@@ -346,11 +351,13 @@ class PantallaRealizarCambio(QWidget):
         form_comp.addRow("Comprobante:", self.combo_comprobante_cambio)
         form_comp.addRow("Tipo Doc.:", self.combo_doc_tipo_cambio)
         form_comp.addRow("Nro. Doc.:", self.campo_doc_nro_cambio)
-        fila_pago_comp.addWidget(grupo_comp_cambio, stretch=1)
+        fila_pago_comp.addWidget(grupo_comp_cambio, stretch=4)
 
         grupo_pagos_cambio = QGroupBox("4. Pago de diferencia", self)
         diseno_pagos = QVBoxLayout(grupo_pagos_cambio)
-        fila_pago = QHBoxLayout()
+        diseno_pagos.setSpacing(6)
+        fila_pago_inputs = QHBoxLayout()
+        fila_pago_inputs.setSpacing(6)
         self.combo_medio_pago_cambio = QComboBox(grupo_pagos_cambio)
         for medio in MEDIOS_PAGO_VENTA:
             self.combo_medio_pago_cambio.addItem(
@@ -368,6 +375,13 @@ class PantallaRealizarCambio(QWidget):
         self.campo_importe_pago_cambio.returnPressed.connect(
             self.agregar_pago_diferencia
         )
+        fila_pago_inputs.addWidget(self.combo_medio_pago_cambio, stretch=2)
+        fila_pago_inputs.addWidget(self.combo_promocion_cambio, stretch=2)
+        fila_pago_inputs.addWidget(self.campo_importe_pago_cambio, stretch=2)
+        diseno_pagos.addLayout(fila_pago_inputs)
+
+        fila_pago_botones = QHBoxLayout()
+        fila_pago_botones.setSpacing(6)
         self.boton_agregar_pago_cambio = QPushButton(
             "Agregar pago", grupo_pagos_cambio
         )
@@ -389,13 +403,11 @@ class PantallaRealizarCambio(QWidget):
         self.boton_limpiar_pagos_cambio.clicked.connect(
             self.limpiar_pagos_diferencia
         )
-        fila_pago.addWidget(self.combo_medio_pago_cambio)
-        fila_pago.addWidget(self.combo_promocion_cambio)
-        fila_pago.addWidget(self.campo_importe_pago_cambio, stretch=1)
-        fila_pago.addWidget(self.boton_agregar_pago_cambio)
-        fila_pago.addWidget(self.boton_quitar_pago_cambio)
-        fila_pago.addWidget(self.boton_limpiar_pagos_cambio)
-        diseno_pagos.addLayout(fila_pago)
+        fila_pago_botones.addWidget(self.boton_agregar_pago_cambio)
+        fila_pago_botones.addWidget(self.boton_quitar_pago_cambio)
+        fila_pago_botones.addWidget(self.boton_limpiar_pagos_cambio)
+        fila_pago_botones.addStretch(1)
+        diseno_pagos.addLayout(fila_pago_botones)
 
         self.tabla_pagos_cambio = QTableWidget(0, 2, grupo_pagos_cambio)
         self.tabla_pagos_cambio.setHorizontalHeaderLabels(
@@ -410,10 +422,11 @@ class PantallaRealizarCambio(QWidget):
         self.tabla_pagos_cambio.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
-        self.tabla_pagos_cambio.setMaximumHeight(90)
+        self.tabla_pagos_cambio.setMinimumHeight(90)
+        self.tabla_pagos_cambio.setMaximumHeight(120)
         estilizar_tabla(self.tabla_pagos_cambio)
         diseno_pagos.addWidget(self.tabla_pagos_cambio)
-        fila_pago_comp.addWidget(grupo_pagos_cambio, stretch=1)
+        fila_pago_comp.addWidget(grupo_pagos_cambio, stretch=5)
 
         diseno.addLayout(fila_pago_comp)
 
@@ -454,6 +467,7 @@ class PantallaRealizarCambio(QWidget):
             self,
         )
         self.etiqueta_resumen_cambio.setProperty("rol", "banner_totales")
+        self.etiqueta_resumen_cambio.setWordWrap(True)
         self.boton_confirmar_cambio = QPushButton(
             "Confirmar cambio", self
         )

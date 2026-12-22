@@ -39,6 +39,7 @@ from ui.contexto import (
     parsear_decimal,
 )
 from ui.estilos import (
+    configurar_formulario,
     estilizar_boton,
     estilizar_tabla,
     estilizar_titulo_pantalla,
@@ -83,6 +84,7 @@ class PantallaRegistrarRecepcion(QWidget):
         # Paso 2: Datos de la boleta
         grupo_boleta = QGroupBox("1. Datos de la boleta de pedido a fabrica", self)
         form_boleta = QFormLayout(grupo_boleta)
+        configurar_formulario(form_boleta)
 
         self.campo_proveedor = QLineEdit(grupo_boleta)
         self.campo_proveedor.setPlaceholderText("Marca o proveedor")
@@ -140,6 +142,7 @@ class PantallaRegistrarRecepcion(QWidget):
             self,
         )
         form_alta = QFormLayout(self.grupo_alta_en_recepcion)
+        configurar_formulario(form_alta)
         self.etiqueta_codigo_nuevo = QLabel("", self.grupo_alta_en_recepcion)
         self.campo_alta_nombre = QLineEdit(self.grupo_alta_en_recepcion)
         self.campo_alta_categoria = QLineEdit(self.grupo_alta_en_recepcion)

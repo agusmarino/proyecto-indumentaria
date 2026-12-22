@@ -615,3 +615,26 @@ def test_ventana_principal_indicadores_nube_y_arca_produccion_sin_certs(
     assert "Sincronizado" in ventana.etiqueta_estado_sistema.text()
     assert ventana.etiqueta_estado_sistema.property("estado") == "ok"
     assert ventana.boton_sincronizar_nube.isHidden() is True
+
+    # Verificar que la version sea consistente y se muestre en la ventana principal
+    from configuracion import VERSION_APLICACION
+
+    assert f"v{VERSION_APLICACION}" in ventana.windowTitle()
+    assert ventana.etiqueta_version.text() == f"v{VERSION_APLICACION}"
+    assert (
+        f'version = "{VERSION_APLICACION}"'
+        in (RAIZ_PROYECTO / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    assert (
+        f'#define VersionApp "{VERSION_APLICACION}"'
+        in (RAIZ_PROYECTO / "empaquetado" / "instalador.iss").read_text(encoding="utf-8")
+    )
+
+    # Verificar que las pantallas principales esten envueltas en QScrollArea sin romper navegacion
+    from PySide6.QtWidgets import QScrollArea
+    assert isinstance(
+        ventana._contenedores_pila_por_permiso[Permiso.REALIZAR_VENTA],
+        QScrollArea,
+    )
+    assert ventana.ir_a_caso_de_uso(Permiso.REALIZAR_VENTA) is True
+    assert ventana.permiso_pantalla_actual() == Permiso.REALIZAR_VENTA
