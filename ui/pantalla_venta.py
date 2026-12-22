@@ -1,5 +1,6 @@
 """Pantalla del caso de uso 6.1: Realizar una venta (con lector de codigos y atajos de teclado)."""
 
+from collections.abc import Sequence
 from decimal import Decimal
 import logging
 
@@ -81,6 +82,8 @@ class PantallaRealizarVenta(QWidget):
         contexto: ContextoServiciosUI,
         usuario: DatosUsuario,
         parent: QWidget | None = None,
+        *,
+        cargar_autocompletado_inicial: bool = True,
     ) -> None:
         super().__init__(parent)
         self._contexto = contexto
@@ -90,13 +93,17 @@ class PantallaRealizarVenta(QWidget):
         self.codigo_bloqueado_stock: str | None = None
         self.promociones_vigentes: list[DatosPromocion] = []
         self.ejecucion_asincrona: bool | None = None
+        self.autocompletado_diferido: bool = not cargar_autocompletado_inicial
+        self._autocompletado_sucio: bool = True
+        self._sugerencias_catalogo: list[str] = []
         self.ultimo_error: str = ""
         self.ultimo_mensaje: str = ""
 
         self._construir_interfaz()
         self._configurar_atajos_teclado()
         self.cargar_promociones_vigentes()
-        self.actualizar_autocompletado_productos()
+        if cargar_autocompletado_inicial:
+            self.actualizar_autocompletado_productos()
 
     def _construir_interfaz(self) -> None:
         diseno = QVBoxLayout(self)
@@ -485,18 +492,33 @@ class PantallaRealizarVenta(QWidget):
         self._usuario = usuario
         self.grupo_ajuste_stock_bloqueado.setVisible(False)
         self.cargar_promociones_vigentes()
-        self.actualizar_autocompletado_productos()
+        self.marcar_autocompletado_desactualizado()
 
-    def actualizar_autocompletado_productos(self) -> list[str]:
-        """Actualiza el QCompleter con los productos activos del catalogo para buscar por nombre, talle o codigo."""
+    def marcar_autocompletado_desactualizado(self) -> None:
+        """Marca el autocompletado del catalogo para recarga diferida al consultar o navegar."""
+        self._autocompletado_sucio = True
+
+    def aplicar_sugerencias_autocompletado(
+        self, sugerencias: Sequence[str]
+    ) -> list[str]:
+        """Aplica al QCompleter una lista ya obtenida de sugerencias del catalogo."""
+        lista = list(sugerencias)
+        self._sugerencias_catalogo = lista
+        configurar_autocompletado_catalogo(self.campo_codigo_producto, lista)
+        self._autocompletado_sucio = False
+        return lista
+
+    def actualizar_autocompletado_productos(
+        self, *, forzar: bool = False
+    ) -> list[str]:
+        """Actualiza el QCompleter con los productos activos del catalogo solo si esta desactualizado."""
+        if not forzar and not self._autocompletado_sucio:
+            return list(self._sugerencias_catalogo)
         sugerencias = construir_sugerencias_catalogo(
             self._contexto.gestion_catalogo,
             self._usuario.id,
         )
-        configurar_autocompletado_catalogo(
-            self.campo_codigo_producto, sugerencias
-        )
-        return sugerencias
+        return self.aplicar_sugerencias_autocompletado(sugerencias)
 
     def cargar_promociones_vigentes(self) -> list[DatosPromocion]:
         """Carga las promociones vigentes para ofrecerlas cuando se elige credito en cuotas (CU 6.1 paso 5b)."""
@@ -566,7 +588,8 @@ class PantallaRealizarVenta(QWidget):
         self.grupo_ajuste_stock_bloqueado.setVisible(False)
         self.grupo_contingencia_arca.setVisible(False)
         self.cargar_promociones_vigentes()
-        self.actualizar_autocompletado_productos()
+        if not self.autocompletado_diferido:
+            self.actualizar_autocompletado_productos()
         try:
             venta = self._contexto.gestion_ventas.iniciar_venta(
                 actor_id=self._usuario.id
@@ -663,7 +686,7 @@ class PantallaRealizarVenta(QWidget):
             return None
 
         self.grupo_ajuste_stock_bloqueado.setVisible(False)
-        self.actualizar_autocompletado_productos()
+        self.marcar_autocompletado_desactualizado()
         self.campo_codigo_producto.setText(codigo)
         self._mostrar_exito(
             f"Stock de '{codigo}' ajustado a {ajuste.cantidad_nueva}. "

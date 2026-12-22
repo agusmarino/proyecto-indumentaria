@@ -91,6 +91,7 @@ def ejecutar_en_segundo_plano[T](
     mensaje_progreso: str = "",
     etiqueta_estado: QLabel | None = None,
     ejecucion_sincrona: bool | None = None,
+    mostrar_espera: bool = True,
 ) -> TrabajadorSegundoPlano[T] | None:
     """Ejecuta ``tarea`` en QThreadPool (o de forma sincrona si se solicita / en entorno headless).
 
@@ -111,11 +112,11 @@ def ejecutar_en_segundo_plano[T](
         etiqueta_estado.setVisible(True)
 
     app = QApplication.instance()
-    if isinstance(app, QApplication):
+    if mostrar_espera and isinstance(app, QApplication):
         app.setOverrideCursor(Qt.CursorShape.WaitCursor)
 
     def _restaurar_ui() -> None:
-        if isinstance(app, QApplication):
+        if mostrar_espera and isinstance(app, QApplication):
             app.restoreOverrideCursor()
         for control, estaba_habilitado in estados_previos:
             control.setEnabled(estaba_habilitado)

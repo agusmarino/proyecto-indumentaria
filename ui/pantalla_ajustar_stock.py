@@ -2,17 +2,19 @@
 
 import logging
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -102,7 +104,10 @@ class PantallaAjustarStock(QWidget):
         )
         self.etiqueta_detalle_producto.setProperty("rol", "badge_saldo")
         self.etiqueta_detalle_producto.setWordWrap(True)
-        self.etiqueta_detalle_producto.setMinimumHeight(34)
+        self.etiqueta_detalle_producto.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum
+        )
+        self.etiqueta_detalle_producto.setMinimumHeight(36)
 
         self.campo_cantidad_nueva = QLineEdit(grupo_individual)
         self.campo_cantidad_nueva.setPlaceholderText(
@@ -143,29 +148,69 @@ class PantallaAjustarStock(QWidget):
         form_ind.addRow(fila_botones_ind)
         diseno.addWidget(grupo_individual)
 
-        # Extension 3a: Carga inicial de multiples productos
-        grupo_lote = QGroupBox(
-            "2. Variante de carga inicial por lote (Extension 3a)", self
+        # Extension 3a: Carga inicial de multiples productos (seccion desplegable)
+        self.grupo_lote = QFrame(self)
+        self.grupo_lote.setObjectName("grupo_lote_desplegable")
+        self.grupo_lote.setStyleSheet(
+            "QFrame#grupo_lote_desplegable {"
+            "  background-color: #FFFFFF;"
+            "  border: 1.5px solid #E2E8F0;"
+            "  border-radius: 12px;"
+            "}"
         )
-        diseno_lote = QVBoxLayout(grupo_lote)
+        layout_contenedor_lote = QVBoxLayout(self.grupo_lote)
+        layout_contenedor_lote.setContentsMargins(12, 10, 12, 10)
+        layout_contenedor_lote.setSpacing(8)
+
+        self.boton_toggle_lote = QPushButton(self.grupo_lote)
+        self.boton_toggle_lote.setCheckable(True)
+        self.boton_toggle_lote.setChecked(False)
+        self.boton_toggle_lote.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.boton_toggle_lote.setStyleSheet(
+            "QPushButton {"
+            "  background-color: #EFF6FF;"
+            "  color: #1D4ED8;"
+            "  border: 1px solid #BFDBFE;"
+            "  border-radius: 8px;"
+            "  padding: 7px 12px;"
+            "  text-align: left;"
+            "  font-size: 12px;"
+            "  font-weight: 700;"
+            "}"
+            "QPushButton:hover {"
+            "  background-color: #DBEAFE;"
+            "}"
+        )
+        self.boton_toggle_lote.toggled.connect(self._al_alternar_panel_lote)
+        layout_contenedor_lote.addWidget(self.boton_toggle_lote)
+
+        self.panel_lote = QWidget(self.grupo_lote)
+        self.panel_lote.setObjectName("panel_lote_contenido")
+        self.panel_lote.setStyleSheet(
+            "QWidget#panel_lote_contenido { background-color: transparent; }"
+        )
+        diseno_lote = QVBoxLayout(self.panel_lote)
+        diseno_lote.setContentsMargins(0, 4, 0, 0)
 
         fila_agregar_lote = QHBoxLayout()
-        self.campo_lote_codigo = QLineEdit(grupo_lote)
+        self.campo_lote_codigo = QLineEdit(self.panel_lote)
         self.campo_lote_codigo.setPlaceholderText("Codigo de producto")
         self.campo_lote_codigo.returnPressed.connect(
             self._al_presionar_enter_lote_codigo
         )
-        self.campo_lote_cantidad = QLineEdit(grupo_lote)
+        self.campo_lote_cantidad = QLineEdit(self.panel_lote)
         self.campo_lote_cantidad.setPlaceholderText("Cantidad inicial")
         self.campo_lote_cantidad.returnPressed.connect(
             self.agregar_item_carga_inicial
         )
-        self.campo_lote_motivo = QLineEdit(grupo_lote)
+        self.campo_lote_motivo = QLineEdit(self.panel_lote)
         self.campo_lote_motivo.setText("Carga inicial")
         self.campo_lote_motivo.returnPressed.connect(
             self.agregar_item_carga_inicial
         )
-        self.boton_agregar_lote = QPushButton("Agregar a la lista", grupo_lote)
+        self.boton_agregar_lote = QPushButton(
+            "Agregar a la lista", self.panel_lote
+        )
         estilizar_boton(self.boton_agregar_lote, "primario")
         self.boton_agregar_lote.clicked.connect(
             self.agregar_item_carga_inicial
@@ -177,7 +222,7 @@ class PantallaAjustarStock(QWidget):
         fila_agregar_lote.addWidget(self.boton_agregar_lote)
         diseno_lote.addLayout(fila_agregar_lote)
 
-        self.tabla_lote = QTableWidget(0, 3, grupo_lote)
+        self.tabla_lote = QTableWidget(0, 3, self.panel_lote)
         self.tabla_lote.setHorizontalHeaderLabels(
             ["Codigo", "Cantidad inicial", "Motivo"]
         )
@@ -193,24 +238,39 @@ class PantallaAjustarStock(QWidget):
 
         fila_acciones_lote = QHBoxLayout()
         self.boton_confirmar_lote = QPushButton(
-            "Confirmar carga inicial del lote", grupo_lote
+            "Confirmar carga inicial del lote", self.panel_lote
         )
         estilizar_boton(self.boton_confirmar_lote, "exito")
         self.boton_confirmar_lote.clicked.connect(
             self.confirmar_carga_inicial_lote
         )
-        self.boton_limpiar_lote = QPushButton("Vaciar lista", grupo_lote)
+        self.boton_limpiar_lote = QPushButton("Vaciar lista", self.panel_lote)
         estilizar_boton(self.boton_limpiar_lote, "secundario")
         self.boton_limpiar_lote.clicked.connect(self.limpiar_lote)
         fila_acciones_lote.addStretch(1)
         fila_acciones_lote.addWidget(self.boton_confirmar_lote)
         fila_acciones_lote.addWidget(self.boton_limpiar_lote)
         diseno_lote.addLayout(fila_acciones_lote)
-        diseno.addWidget(grupo_lote, stretch=1)
+
+        layout_contenedor_lote.addWidget(self.panel_lote)
+        self._al_alternar_panel_lote(False)
+        diseno.addWidget(self.grupo_lote)
 
         self.etiqueta_estado = QLabel("", self)
         self.etiqueta_estado.setWordWrap(True)
+        self.etiqueta_estado.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum
+        )
         diseno.addWidget(self.etiqueta_estado)
+        diseno.addStretch(1)
+
+    def _al_alternar_panel_lote(self, abierto: bool) -> None:
+        """Muestra u oculta el panel de carga inicial por lote al desplegar el encabezado."""
+        self.panel_lote.setVisible(abierto)
+        flecha = "▼" if abierto else "▶"
+        self.boton_toggle_lote.setText(
+            f"{flecha}  2. Variante de carga inicial por lote (Extension 3a)"
+        )
 
     def actualizar_usuario(self, usuario: DatosUsuario) -> None:
         """Actualiza el usuario activo en la pantalla."""

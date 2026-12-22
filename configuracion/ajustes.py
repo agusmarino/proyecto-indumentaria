@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 
 ZONA_HORARIA = ZoneInfo("America/Argentina/Buenos_Aires")
 NOMBRE_CARPETA_DATOS = "SistemaIndumentaria"
-VERSION_APLICACION = "0.1.2"
+VERSION_APLICACION = "0.1.3"
 
 ENTORNO_ARCA_HOMOLOGACION = "homologacion"
 ENTORNO_ARCA_PRODUCCION = "produccion"

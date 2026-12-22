@@ -1,5 +1,6 @@
 """Pantalla del caso de uso 6.2: Realizar un cambio de mercaderia."""
 
+from collections.abc import Sequence
 from decimal import Decimal
 import logging
 
@@ -86,6 +87,8 @@ class PantallaRealizarCambio(QWidget):
         contexto: ContextoServiciosUI,
         usuario: DatosUsuario,
         parent: QWidget | None = None,
+        *,
+        cargar_autocompletado_inicial: bool = True,
     ) -> None:
         super().__init__(parent)
         self._contexto = contexto
@@ -95,13 +98,17 @@ class PantallaRealizarCambio(QWidget):
         self.ultimo_cambio_confirmado: DatosCambio | None = None
         self.promociones_vigentes: list[DatosPromocion] = []
         self.ejecucion_asincrona: bool | None = None
+        self.autocompletado_diferido: bool = not cargar_autocompletado_inicial
+        self._autocompletado_sucio: bool = True
+        self._sugerencias_catalogo: list[str] = []
         self.ultimo_error: str = ""
         self.ultimo_mensaje: str = ""
 
         self._construir_interfaz()
         self._configurar_atajos_teclado()
         self.cargar_promociones_vigentes()
-        self.actualizar_autocompletado_productos()
+        if cargar_autocompletado_inicial:
+            self.actualizar_autocompletado_productos()
 
     def _construir_interfaz(self) -> None:
         diseno = QVBoxLayout(self)
@@ -521,19 +528,36 @@ class PantallaRealizarCambio(QWidget):
         """Actualiza el usuario activo en la pantalla."""
         self._usuario = usuario
         self.cargar_promociones_vigentes()
-        self.actualizar_autocompletado_productos()
+        self.marcar_autocompletado_desactualizado()
 
-    def actualizar_autocompletado_productos(self) -> list[str]:
-        """Actualiza el QCompleter con los productos activos del catalogo."""
+    def marcar_autocompletado_desactualizado(self) -> None:
+        """Marca el autocompletado del catalogo para recarga diferida al navegar."""
+        self._autocompletado_sucio = True
+
+    def aplicar_sugerencias_autocompletado(
+        self, sugerencias: Sequence[str]
+    ) -> list[str]:
+        """Aplica a ambos QCompleter una lista ya obtenida de sugerencias del catalogo."""
+        lista = list(sugerencias)
+        self._sugerencias_catalogo = lista
+        configurar_autocompletado_catalogo(self.campo_codigo_nuevo, lista)
+        configurar_autocompletado_catalogo(
+            self.campo_codigo_prenda_devuelta, lista
+        )
+        self._autocompletado_sucio = False
+        return lista
+
+    def actualizar_autocompletado_productos(
+        self, *, forzar: bool = False
+    ) -> list[str]:
+        """Actualiza el QCompleter con los productos activos del catalogo solo si esta desactualizado."""
+        if not forzar and not self._autocompletado_sucio:
+            return list(self._sugerencias_catalogo)
         sugerencias = construir_sugerencias_catalogo(
             self._contexto.gestion_catalogo,
             self._usuario.id,
         )
-        configurar_autocompletado_catalogo(self.campo_codigo_nuevo, sugerencias)
-        configurar_autocompletado_catalogo(
-            self.campo_codigo_prenda_devuelta, sugerencias
-        )
-        return sugerencias
+        return self.aplicar_sugerencias_autocompletado(sugerencias)
 
     def cargar_promociones_vigentes(self) -> list[DatosPromocion]:
         """Carga las promociones vigentes para ofrecerlas cuando se paga la diferencia con credito en cuotas."""

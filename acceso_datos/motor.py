@@ -22,10 +22,17 @@ class _ProveedorBaseDatos:
                 f"La URL de conexion para '{nombre_origen}' no puede estar vacia."
             )
         self._nombre_origen = nombre_origen
+        connect_args: dict[str, object] = {}
+        if url_bd.strip().lower().startswith("postgresql"):
+            connect_args = {
+                "connect_timeout": 5,
+                "options": "-c lock_timeout=5000",
+            }
         self._motor: Engine = create_engine(
             url_bd,
             pool_pre_ping=True,
             future=True,
+            connect_args=connect_args,
         )
         self._fabrica_sesiones = sessionmaker(
             bind=self._motor,

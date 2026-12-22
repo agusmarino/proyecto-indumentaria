@@ -7,7 +7,7 @@
 
 #define NombreApp "Sistema de Gestion - Tienda de Indumentaria"
 #define NombreCortoApp "SistemaIndumentaria"
-#define VersionApp "0.1.2"
+#define VersionApp "0.1.3"
 #define EditorialApp "Tienda de Indumentaria"
 #define EjecutableApp "SistemaIndumentaria.exe"
 #define RutaDistExe "..\dist\SistemaIndumentaria"

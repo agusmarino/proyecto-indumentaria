@@ -25,7 +25,11 @@ from configuracion import (
 from logica.caja import DatosJornadaCaja
 from logica.usuarios import DatosUsuario, Permiso
 from ui.autenticacion import DialogoInicioSesion
-from ui.contexto import ContextoServiciosUI, formatear_moneda
+from ui.contexto import (
+    ContextoServiciosUI,
+    construir_sugerencias_catalogo,
+    formatear_moneda,
+)
 from ui.estilos import aplicar_tema_aplicacion, estilizar_boton
 from ui.pantalla_abrir_caja import PantallaAbrirCaja
 from ui.pantalla_ajustar_stock import PantallaAjustarStock
@@ -121,6 +125,10 @@ class VentanaPrincipal(QMainWindow):
         self.pantallas_por_permiso: dict[Permiso, QWidget] = {}
         self._contenedores_pila_por_permiso: dict[Permiso, QWidget] = {}
         self._secciones_navegacion: list[tuple[QLabel, list[QPushButton]]] = []
+        self._catalogo_sugerencias_cache: list[str] = []
+        self._version_autocompletado: int = 0
+        self._version_cache_autocompletado: int = -1
+        self._version_autocompletado_en_carga: int | None = None
 
         self._construir_interfaz()
         self._configurar_atajos_globales()
@@ -247,10 +255,16 @@ class VentanaPrincipal(QMainWindow):
             self._contexto, self._usuario, self
         )
         self.pantalla_venta = PantallaRealizarVenta(
-            self._contexto, self._usuario, self
+            self._contexto,
+            self._usuario,
+            self,
+            cargar_autocompletado_inicial=False,
         )
         self.pantalla_cambio = PantallaRealizarCambio(
-            self._contexto, self._usuario, self
+            self._contexto,
+            self._usuario,
+            self,
+            cargar_autocompletado_inicial=False,
         )
         self.pantalla_cerrar_caja = PantallaCerrarCaja(
             self._contexto, self._usuario, self
@@ -496,9 +510,62 @@ class VentanaPrincipal(QMainWindow):
         )
 
     def _al_actualizar_catalogo_o_stock(self, _evento: object) -> None:
-        self.pantalla_venta.actualizar_autocompletado_productos()
-        self.pantalla_cambio.actualizar_autocompletado_productos()
+        self._version_autocompletado += 1
+        self.pantalla_venta.marcar_autocompletado_desactualizado()
+        self.pantalla_cambio.marcar_autocompletado_desactualizado()
         self.actualizar_estado_sincronizacion()
+
+    def _aplicar_cache_autocompletado(
+        self,
+        sugerencias: list[str],
+        version_solicitada: int,
+    ) -> None:
+        if self._version_autocompletado_en_carga == version_solicitada:
+            self._version_autocompletado_en_carga = None
+        if version_solicitada != self._version_autocompletado:
+            return
+        self._catalogo_sugerencias_cache = sugerencias
+        self._version_cache_autocompletado = version_solicitada
+        self.pantalla_venta.aplicar_sugerencias_autocompletado(sugerencias)
+        self.pantalla_cambio.aplicar_sugerencias_autocompletado(sugerencias)
+
+    def _refrescar_autocompletado_compartido(self) -> None:
+        """Recarga una sola vez el autocompletado compartido (diferido en segundo plano en GUI)."""
+        version_actual = self._version_autocompletado
+        if self._version_cache_autocompletado == version_actual:
+            self.pantalla_venta.aplicar_sugerencias_autocompletado(
+                self._catalogo_sugerencias_cache
+            )
+            self.pantalla_cambio.aplicar_sugerencias_autocompletado(
+                self._catalogo_sugerencias_cache
+            )
+            return
+
+        if self._version_autocompletado_en_carga == version_actual:
+            return
+
+        catalogo = self._contexto.gestion_catalogo
+        actor_id = self._usuario.id
+
+        def _cargar() -> list[str]:
+            return construir_sugerencias_catalogo(catalogo, actor_id)
+
+        def _al_fallar(exc: Exception) -> None:
+            if self._version_autocompletado_en_carga == version_actual:
+                self._version_autocompletado_en_carga = None
+            logger.debug(
+                "No se pudo actualizar el autocompletado del catalogo: %s", exc
+            )
+
+        self._version_autocompletado_en_carga = version_actual
+        ejecutar_en_segundo_plano(
+            _cargar,
+            al_exito=lambda lista: self._aplicar_cache_autocompletado(
+                lista, version_actual
+            ),
+            al_error=_al_fallar,
+            mostrar_espera=False,
+        )
 
     def _al_guardar_configuracion_arca(self, _configuracion: object) -> None:
         self.actualizar_estado_arca()
@@ -689,6 +756,8 @@ class VentanaPrincipal(QMainWindow):
     def cambiar_usuario(self, nuevo_usuario: DatosUsuario) -> None:
         """Actualiza el usuario autenticado en la ventana y en todas las pantallas."""
         self._usuario = nuevo_usuario
+        self._version_autocompletado += 1
+        self._version_cache_autocompletado = -1
         for pantalla in self.pantallas_por_permiso.values():
             actualizar = getattr(pantalla, "actualizar_usuario", None)
             if callable(actualizar):
@@ -793,10 +862,10 @@ class VentanaPrincipal(QMainWindow):
                     self.pantalla_cerrar_caja.configurar_estado_caja(False)
             elif permiso == Permiso.REALIZAR_VENTA:
                 self.pantalla_venta.cargar_promociones_vigentes()
-                self.pantalla_venta.actualizar_autocompletado_productos()
+                self._refrescar_autocompletado_compartido()
             elif permiso == Permiso.REALIZAR_CAMBIO:
                 self.pantalla_cambio.cargar_promociones_vigentes()
-                self.pantalla_cambio.actualizar_autocompletado_productos()
+                self._refrescar_autocompletado_compartido()
         except Exception:
             logger.debug(
                 "No se pudo refrescar automaticamente la pantalla '%s'.",
