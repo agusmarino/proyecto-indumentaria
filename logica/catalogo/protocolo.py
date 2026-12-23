@@ -6,7 +6,11 @@ from pathlib import Path
 from typing import Protocol, runtime_checkable
 from uuid import UUID
 
-from logica.catalogo.modelos import DatosProductoCatalogo, ResumenImportacion
+from logica.catalogo.modelos import (
+    DatosProductoCatalogo,
+    PaginaProductosCatalogo,
+    ResumenImportacion,
+)
 
 
 @runtime_checkable
@@ -21,6 +25,18 @@ class GestionCatalogo(Protocol):
         incluir_desactivados: bool = False,
     ) -> list[DatosProductoCatalogo]:
         """Consulta productos por codigo, nombre o categoria (CU 6.5)."""
+        ...
+
+    def consultar_productos_paginado(
+        self,
+        criterio: str = "",
+        *,
+        actor_id: UUID,
+        incluir_desactivados: bool = False,
+        pagina: int = 1,
+        tamano_pagina: int = 20,
+    ) -> PaginaProductosCatalogo:
+        """Consulta una pagina de productos en SQL (COUNT + LIMIT/OFFSET) (CU 6.5)."""
         ...
 
     def obtener_producto(

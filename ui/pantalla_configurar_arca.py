@@ -3,6 +3,7 @@
 from decimal import Decimal, InvalidOperation
 import logging
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QFont
@@ -33,7 +34,13 @@ from configuracion import (
     guardar_valores_env,
     obtener_directorio_datos_aplicacion,
 )
-from logica import crear_respaldo_base_datos
+from logica import (
+    DatosNegocioConfiguracion,
+    aplicar_datos_negocio_en_configuracion,
+    crear_respaldo_base_datos,
+    guardar_datos_negocio,
+    obtener_datos_negocio,
+)
 from logica.usuarios import DatosUsuario, Permiso
 from ui.contexto import ContextoServiciosUI
 from ui.estilos import (
@@ -131,7 +138,10 @@ class PantallaConfigurarARCA(QWidget):
         diseno_form.setSpacing(10)
 
         # Grupo 1: Datos comerciales
-        grupo_datos = QGroupBox("1. Datos Comerciales para Tickets y Facturas", panel_izquierdo)
+        grupo_datos = QGroupBox(
+            "1. Datos Comerciales para Tickets y Facturas (Base de Datos)",
+            panel_izquierdo,
+        )
         layout_form = QFormLayout(grupo_datos)
         layout_form.setContentsMargins(14, 14, 14, 14)
         configurar_formulario(layout_form)
@@ -895,6 +905,17 @@ class PantallaConfigurarARCA(QWidget):
         area_scroll.setWidget(contenedor)
         return area_scroll
 
+    def _persistencia_datos_negocio(self) -> Any | None:
+        """Devuelve la persistencia activa si soporta lectura y escritura de datos_negocio."""
+        persistencia = self._contexto.persistencia
+        if persistencia is None:
+            return None
+        if callable(getattr(persistencia, "sesion_lectura", None)) and callable(
+            getattr(persistencia, "ejecutar_escritura", None)
+        ):
+            return persistencia
+        return None
+
     def cargar_datos_actuales(self) -> None:
         """Carga en los campos de ambas pestañas la configuración actualmente activa en el sistema."""
         cfg = self._contexto.configuracion
@@ -904,6 +925,20 @@ class PantallaConfigurarARCA(QWidget):
             except Exception as exc:
                 logger.warning("No se pudo cargar la configuracion previa: %s", exc)
                 return
+
+        persistencia = self._persistencia_datos_negocio()
+        if persistencia is not None:
+            try:
+                datos_bd = obtener_datos_negocio(persistencia)
+            except Exception as exc:
+                logger.warning(
+                    "No se pudieron leer los datos del negocio desde la base de datos: %s",
+                    exc,
+                )
+                datos_bd = None
+            if datos_bd is not None:
+                cfg = aplicar_datos_negocio_en_configuracion(cfg, datos_bd)
+                self._contexto.configuracion = cfg
 
         # Pestaña Datos del Negocio (Tickets)
         self.campo_nombre_fantasia.setText(cfg.comercio_nombre)
@@ -1243,8 +1278,23 @@ class PantallaConfigurarARCA(QWidget):
 
         return valores
 
+    @staticmethod
+    def _dict_a_datos_negocio(
+        valores_comercio: dict[str, str],
+    ) -> DatosNegocioConfiguracion:
+        return DatosNegocioConfiguracion(
+            nombre_comercio=valores_comercio["COMERCIO_NOMBRE"],
+            razon_social=valores_comercio["COMERCIO_RAZON_SOCIAL"],
+            cuit=valores_comercio["COMERCIO_CUIT"],
+            ingresos_brutos=valores_comercio["COMERCIO_INGRESOS_BRUTOS"],
+            inicio_actividades=valores_comercio["COMERCIO_INICIO_ACTIVIDADES"],
+            domicilio=valores_comercio["COMERCIO_DOMICILIO"],
+            condicion_iva=valores_comercio["COMERCIO_CONDICION_IVA"],
+            leyenda_pie=valores_comercio["COMERCIO_LEYENDA_PIE"],
+        )
+
     def ejecutar_guardado_datos_negocio(self) -> bool:
-        """Guarda exclusivamente los datos comerciales y la configuracion de impresora para tickets."""
+        """Guarda los datos comerciales en base de datos y la configuracion de impresora en .env."""
         self.ultimo_error = ""
         self.ultimo_mensaje = ""
 
@@ -1265,22 +1315,40 @@ class PantallaConfigurarARCA(QWidget):
         if valores_impresora is None:
             return False
 
-        nuevos_valores: dict[str, str] = {
-            **self._recopilar_valores_comercio(),
-            **valores_impresora,
-        }
+        valores_comercio = self._recopilar_valores_comercio()
+        persistencia = self._persistencia_datos_negocio()
 
         try:
+            datos_guardados: DatosNegocioConfiguracion | None = None
+            if persistencia is not None:
+                datos_guardados = guardar_datos_negocio(
+                    persistencia, self._dict_a_datos_negocio(valores_comercio)
+                )
+                nuevos_valores: dict[str, str] = {**valores_impresora}
+            else:
+                nuevos_valores = {
+                    **valores_comercio,
+                    **valores_impresora,
+                }
+
             ruta_env_guardada = guardar_valores_env(
                 nuevos_valores, ruta_env=self._contexto.ruta_env
             )
             nueva_config = cargar_configuracion(ruta_env=ruta_env_guardada, override=True)
+            if datos_guardados is not None:
+                nueva_config = aplicar_datos_negocio_en_configuracion(
+                    nueva_config, datos_guardados
+                )
             self._contexto.configuracion = nueva_config
 
             # Actualizar proveedor de impresion en tiempo de ejecucion
             self._contexto.gestion_ventas.reconfigurar_impresion(nueva_config)
 
-            self.ultimo_mensaje = "Datos comerciales e impresión de tickets guardados y aplicados exitosamente."
+            self.ultimo_mensaje = (
+                "Datos comerciales guardados en la base de datos e impresión aplicada exitosamente."
+                if datos_guardados is not None
+                else "Datos comerciales e impresión de tickets guardados y aplicados exitosamente."
+            )
             mostrar_mensaje_estado(self.etiqueta_estado_negocio, self.ultimo_mensaje, es_error=False)
             self.etiqueta_estado_negocio.setVisible(True)
 
@@ -1418,6 +1486,10 @@ class PantallaConfigurarARCA(QWidget):
         if valores_impresora is None:
             return False
 
+        valores_comercio = self._recopilar_valores_comercio(
+            cuit_respaldo=cuit_arca_formateado
+        )
+        persistencia = self._persistencia_datos_negocio()
         nuevos_valores: dict[str, str] = {
             "ARCA_CUIT": cuit_limpio,
             "ARCA_PUNTO_VENTA": str(punto_venta),
@@ -1426,15 +1498,26 @@ class PantallaConfigurarARCA(QWidget):
             "ARCA_RUTA_CERTIFICADO": destino_cert_str,
             "ARCA_RUTA_CLAVE_PRIVADA": destino_key_str,
             "ARCA_MONTO_TOPE_SIN_IDENTIFICAR": tope_str,
-            **self._recopilar_valores_comercio(cuit_respaldo=cuit_arca_formateado),
             **valores_impresora,
         }
+        if persistencia is None:
+            nuevos_valores.update(valores_comercio)
 
         try:
+            datos_guardados: DatosNegocioConfiguracion | None = None
+            if persistencia is not None:
+                datos_guardados = guardar_datos_negocio(
+                    persistencia, self._dict_a_datos_negocio(valores_comercio)
+                )
+
             ruta_env_guardada = guardar_valores_env(
                 nuevos_valores, ruta_env=self._contexto.ruta_env
             )
             nueva_config = cargar_configuracion(ruta_env=ruta_env_guardada, override=True)
+            if datos_guardados is not None:
+                nueva_config = aplicar_datos_negocio_en_configuracion(
+                    nueva_config, datos_guardados
+                )
             self._contexto.configuracion = nueva_config
 
             # Recargar ARCA e impresion en tiempo de ejecucion

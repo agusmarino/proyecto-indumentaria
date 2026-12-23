@@ -23,6 +23,7 @@ from logica.catalogo import DatosProductoCatalogo, ErrorCatalogo
 from logica.usuarios import DatosUsuario, ErrorUsuarios, RolUsuario
 from ui.contexto import (
     ContextoServiciosUI,
+    consultar_catalogo_paginado_ui,
     formatear_moneda,
     normalizar_codigo_lector,
 )
@@ -50,6 +51,7 @@ class PantallaConsultarCatalogo(QWidget):
         self._usuario = usuario
         self.productos_totales: list[DatosProductoCatalogo] = []
         self.productos_mostrados: list[DatosProductoCatalogo] = []
+        self.total_productos: int = 0
         self.pagina_actual: int = 1
         self.tamano_pagina: int = 20
         self.total_paginas: int = 1
@@ -232,41 +234,20 @@ class PantallaConsultarCatalogo(QWidget):
             pass
 
     def cambiar_pagina(self, numero_pagina: int) -> list[DatosProductoCatalogo]:
-        """Cambia a la pagina solicitada y actualiza la tabla."""
-        total = len(self.productos_totales)
-        if total == 0:
+        """Consulta y muestra en SQL la pagina solicitada."""
+        if self.total_productos == 0:
             self.pagina_actual = 1
             self.total_paginas = 1
+            self.productos_totales = []
             self.productos_mostrados = []
             self._poblar_tabla([])
             self._actualizar_controles_paginacion()
             return []
-
-        self.total_paginas = max(1, math.ceil(total / self.tamano_pagina))
-        self.pagina_actual = max(1, min(numero_pagina, self.total_paginas))
-
-        inicio = (self.pagina_actual - 1) * self.tamano_pagina
-        fin = inicio + self.tamano_pagina
-        self.productos_mostrados = self.productos_totales[inicio:fin]
-        self._poblar_tabla(self.productos_mostrados)
-        self.tabla_productos.scrollToTop()
-        self._actualizar_controles_paginacion()
-
-        if total > self.tamano_pagina:
-            mensaje = (
-                f"Se encontraron {total} producto(s). "
-                f"Mostrando página {self.pagina_actual} de {self.total_paginas}."
-            )
-            self.ultimo_mensaje = mensaje
-            mostrar_mensaje_estado(
-                self.etiqueta_estado, mensaje, es_error=False
-            )
-
-        return self.productos_mostrados
+        return self._ejecutar_consulta_pagina(pagina=numero_pagina)
 
     def _actualizar_controles_paginacion(self) -> None:
         """Actualiza el estado de los botones e informacion de la paginacion."""
-        total = len(self.productos_totales)
+        total = self.total_productos
         self.total_paginas = max(1, math.ceil(total / self.tamano_pagina)) if total > 0 else 1
         self.pagina_actual = max(1, min(self.pagina_actual, self.total_paginas))
 
@@ -288,12 +269,17 @@ class PantallaConsultarCatalogo(QWidget):
         self.combo_tamano_pagina.setEnabled(total > 0)
 
     def limpiar_busqueda(self) -> list[DatosProductoCatalogo]:
-        """Limpia el criterio y consulta todos los productos activos."""
+        """Limpia el criterio y consulta la primera pagina de productos activos."""
         self.campo_criterio.clear()
         return self.buscar_productos()
 
     def buscar_productos(self) -> list[DatosProductoCatalogo]:
-        """Consulta el catalogo a traves de GestionCatalogo.consultar_productos."""
+        """Consulta la primera pagina del catalogo mediante paginacion SQL (LIMIT/OFFSET)."""
+        return self._ejecutar_consulta_pagina(pagina=1)
+
+    def _ejecutar_consulta_pagina(
+        self, *, pagina: int
+    ) -> list[DatosProductoCatalogo]:
         criterio = self.campo_criterio.text()
         incluir_inactivos = (
             self.casilla_incluir_desactivados.isChecked()
@@ -301,18 +287,23 @@ class PantallaConsultarCatalogo(QWidget):
         )
 
         try:
-            resultados = self._contexto.gestion_catalogo.consultar_productos(
+            pagina_resultado = consultar_catalogo_paginado_ui(
+                self._contexto.gestion_catalogo,
                 criterio=criterio,
                 actor_id=self._usuario.id,
                 incluir_desactivados=incluir_inactivos,
+                pagina=pagina,
+                tamano_pagina=self.tamano_pagina,
             )
         except (ErrorCatalogo, ErrorUsuarios) as exc:
             logger.warning("Error al consultar catalogo en UI: %s", exc)
             self.ultimo_error = str(exc)
             self.ultimo_mensaje = ""
+            self.total_productos = 0
             self.productos_totales = []
             self.productos_mostrados = []
             self.pagina_actual = 1
+            self.total_paginas = 1
             self._poblar_tabla([])
             self._actualizar_controles_paginacion()
             mostrar_mensaje_estado(
@@ -320,13 +311,17 @@ class PantallaConsultarCatalogo(QWidget):
             )
             return []
 
-        self.productos_totales = resultados
-        self.pagina_actual = 1
-        total = len(resultados)
-        self.total_paginas = max(1, math.ceil(total / self.tamano_pagina)) if total > 0 else 1
+        items_pagina = list(pagina_resultado.items)
+        total = pagina_resultado.total
+        self.total_productos = total
+        self.pagina_actual = pagina_resultado.pagina
+        self.total_paginas = (
+            max(1, math.ceil(total / self.tamano_pagina)) if total > 0 else 1
+        )
+        self.productos_totales = items_pagina
+        self.productos_mostrados = items_pagina
 
-        if not resultados:
-            self.productos_mostrados = []
+        if total == 0 or not items_pagina:
             self._poblar_tabla([])
             self._actualizar_controles_paginacion()
             mensaje = "No se encontraron productos que coincidan con la busqueda."
@@ -340,15 +335,14 @@ class PantallaConsultarCatalogo(QWidget):
             self.etiqueta_estado.setText(mensaje)
             return []
 
-        self.productos_mostrados = resultados[: self.tamano_pagina]
-        self._poblar_tabla(self.productos_mostrados)
+        self._poblar_tabla(items_pagina)
         self.tabla_productos.scrollToTop()
         self._actualizar_controles_paginacion()
 
         if total > self.tamano_pagina:
             mensaje = (
                 f"Se encontraron {total} producto(s). "
-                f"Mostrando página 1 de {self.total_paginas}."
+                f"Mostrando página {self.pagina_actual} de {self.total_paginas}."
             )
         else:
             mensaje = f"Se encontraron {total} producto(s)."
@@ -358,8 +352,7 @@ class PantallaConsultarCatalogo(QWidget):
         mostrar_mensaje_estado(
             self.etiqueta_estado, mensaje, es_error=False
         )
-
-        return resultados
+        return items_pagina
 
     def _poblar_tabla(self, productos: list[DatosProductoCatalogo]) -> None:
         self.tabla_productos.setRowCount(len(productos))

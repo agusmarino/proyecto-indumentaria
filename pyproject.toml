@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sistema-indumentaria"
-version = "0.1.3"
+version = "0.1.4"
 description = "Sistema de gestion para tienda minorista de indumentaria"
 readme = "README.md"
 requires-python = ">=3.12"

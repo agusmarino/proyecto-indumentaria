@@ -26,6 +26,16 @@ class DatosProductoCatalogo:
 
 
 @dataclass(frozen=True)
+class PaginaProductosCatalogo:
+    """Resultado paginado de una consulta del catalogo ejecutada en SQL (LIMIT/OFFSET)."""
+
+    items: tuple[DatosProductoCatalogo, ...]
+    total: int
+    pagina: int
+    tamano_pagina: int
+
+
+@dataclass(frozen=True)
 class ResumenImportacion:
     """Resumen devuelto al Administrador tras importar una coleccion (CU 6.6 paso 4)."""
 

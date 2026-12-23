@@ -58,7 +58,10 @@ certificados/
 # Logs y Archivos Temporales / Bases de Datos Locales
 # ==============================================================================
 logs/
+backups/
 *.log
+*.dump
+*.bak
 *.sqlite3
 *.db
 *.tmp

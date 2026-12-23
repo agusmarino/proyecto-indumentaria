@@ -143,7 +143,21 @@ def test_ajustar_stock_no_recarga_catalogo_completo_y_comparte_cache(
     class _DobleCatalogoContador:
         def __init__(self) -> None:
             self.consultas_completas = 0
+            self.consultas_paginadas = 0
             self.stock_actual = 1
+
+        def _producto(self) -> DatosProductoCatalogo:
+            return DatosProductoCatalogo(
+                codigo="TAQ6804%3K00",
+                nombre="Remera",
+                categoria="Remeras",
+                talle="M",
+                precio_compra=Decimal("100.00"),
+                precio_venta=Decimal("1100.00"),
+                stock=self.stock_actual,
+                activo=True,
+                actualizado_en=datetime.now(tz=ZONA_HORARIA),
+            )
 
         def consultar_productos(
             self,
@@ -155,19 +169,27 @@ def test_ajustar_stock_no_recarga_catalogo_completo_y_comparte_cache(
             _ = (actor_id, incluir_desactivados)
             if criterio == "":
                 self.consultas_completas += 1
-            return [
-                DatosProductoCatalogo(
-                    codigo="TAQ6804%3K00",
-                    nombre="Remera",
-                    categoria="Remeras",
-                    talle="M",
-                    precio_compra=Decimal("100.00"),
-                    precio_venta=Decimal("1100.00"),
-                    stock=self.stock_actual,
-                    activo=True,
-                    actualizado_en=datetime.now(tz=ZONA_HORARIA),
-                )
-            ]
+            return [self._producto()]
+
+        def consultar_productos_paginado(
+            self,
+            criterio: str = "",
+            *,
+            actor_id: object,
+            incluir_desactivados: bool = False,
+            pagina: int = 1,
+            tamano_pagina: int = 20,
+        ) -> object:
+            from logica.catalogo import PaginaProductosCatalogo
+
+            _ = (criterio, actor_id, incluir_desactivados)
+            self.consultas_paginadas += 1
+            return PaginaProductosCatalogo(
+                items=(self._producto(),),
+                total=1,
+                pagina=pagina,
+                tamano_pagina=tamano_pagina,
+            )
 
         def obtener_producto(self, codigo: str, *, actor_id: object) -> object:
             _ = actor_id
@@ -239,10 +261,11 @@ def test_ajustar_stock_no_recarga_catalogo_completo_y_comparte_cache(
 
     ventana = VentanaPrincipal(contexto, usuario)
     try:
-        # Al iniciar en Consultar Catalogo el autocompletado de Venta y Cambio sigue diferido
+        # Al iniciar en Consultar Catalogo se usa paginacion SQL (0 consultas completas!)
+        assert catalogo.consultas_completas == 0
+        assert catalogo.consultas_paginadas == 1
         assert ventana.pantalla_venta._autocompletado_sucio is True
         assert ventana.pantalla_cambio._autocompletado_sucio is True
-        catalogo.consultas_completas = 0
 
         # Al ajustar stock no debe dispararse ninguna consulta completa del catalogo
         assert ventana.ir_a_caso_de_uso(Permiso.AJUSTAR_STOCK) is True

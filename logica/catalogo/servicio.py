@@ -4,10 +4,12 @@ from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 import logging
+import math
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from acceso_datos import Persistencia, Producto, Stock
@@ -18,7 +20,11 @@ from logica.catalogo.errores import (
     ErrorDatosProductoInvalidos,
     ErrorProductoNoEncontrado,
 )
-from logica.catalogo.modelos import DatosProductoCatalogo, ResumenImportacion
+from logica.catalogo.modelos import (
+    DatosProductoCatalogo,
+    PaginaProductosCatalogo,
+    ResumenImportacion,
+)
 from logica.stock import GestionStock
 from logica.usuarios import GestionUsuarios, Permiso, RolUsuario
 
@@ -109,6 +115,27 @@ class ServicioCatalogo:
         self._gestion_stock = gestion_stock
         self._analizador_archivos = analizador_archivos
 
+    @staticmethod
+    def _aplicar_filtros_consulta(
+        consulta: Any,
+        *,
+        criterio_limpio: str,
+        mostrar_inactivos: bool,
+    ) -> Any:
+        if not mostrar_inactivos:
+            consulta = consulta.where(Producto.activo.is_(True))
+
+        if criterio_limpio:
+            patron = f"%{criterio_limpio}%"
+            consulta = consulta.where(
+                or_(
+                    Producto.codigo.ilike(patron),
+                    Producto.nombre.ilike(patron),
+                    Producto.categoria.ilike(patron),
+                )
+            )
+        return consulta
+
     def consultar_productos(
         self,
         criterio: str = "",
@@ -125,27 +152,77 @@ class ServicioCatalogo:
         criterio_limpio = criterio.strip() if isinstance(criterio, str) else ""
 
         with self._persistencia.sesion_lectura() as sesion:
-            consulta = select(Producto).options(joinedload(Producto.stock))
-
-            if not mostrar_inactivos:
-                consulta = consulta.where(Producto.activo.is_(True))
-
-            if criterio_limpio:
-                patron = f"%{criterio_limpio}%"
-                consulta = consulta.where(
-                    or_(
-                        Producto.codigo.ilike(patron),
-                        Producto.nombre.ilike(patron),
-                        Producto.categoria.ilike(patron),
-                    )
-                )
-
+            consulta = self._aplicar_filtros_consulta(
+                select(Producto).options(joinedload(Producto.stock)),
+                criterio_limpio=criterio_limpio,
+                mostrar_inactivos=mostrar_inactivos,
+            )
             consulta = consulta.order_by(Producto.codigo.asc())
             entidades = list(sesion.scalars(consulta).all())
             return [
                 _a_datos_producto(p, incluir_precio_compra=es_admin)
                 for p in entidades
             ]
+
+    def consultar_productos_paginado(
+        self,
+        criterio: str = "",
+        *,
+        actor_id: UUID,
+        incluir_desactivados: bool = False,
+        pagina: int = 1,
+        tamano_pagina: int = 20,
+    ) -> PaginaProductosCatalogo:
+        """Consulta una pagina de productos directamente en SQL con COUNT y LIMIT/OFFSET."""
+        actor = self._gestion_usuarios.exigir_permiso(
+            actor_id, Permiso.CONSULTAR_CATALOGO
+        )
+        es_admin = actor.rol == RolUsuario.ADMINISTRADOR
+        mostrar_inactivos = es_admin and incluir_desactivados
+        criterio_limpio = criterio.strip() if isinstance(criterio, str) else ""
+        tamano_valido = max(1, min(int(tamano_pagina), 500))
+        pagina_solicitada = max(1, int(pagina))
+
+        with self._persistencia.sesion_lectura() as sesion:
+            consulta_total = self._aplicar_filtros_consulta(
+                select(func.count(Producto.codigo)),
+                criterio_limpio=criterio_limpio,
+                mostrar_inactivos=mostrar_inactivos,
+            )
+            total = int(sesion.scalar(consulta_total) or 0)
+            if total == 0:
+                return PaginaProductosCatalogo(
+                    items=(),
+                    total=0,
+                    pagina=1,
+                    tamano_pagina=tamano_valido,
+                )
+
+            total_paginas = max(1, math.ceil(total / tamano_valido))
+            pagina_efectiva = min(pagina_solicitada, total_paginas)
+            offset = (pagina_efectiva - 1) * tamano_valido
+
+            consulta_pagina = self._aplicar_filtros_consulta(
+                select(Producto).options(joinedload(Producto.stock)),
+                criterio_limpio=criterio_limpio,
+                mostrar_inactivos=mostrar_inactivos,
+            )
+            consulta_pagina = (
+                consulta_pagina.order_by(Producto.codigo.asc())
+                .limit(tamano_valido)
+                .offset(offset)
+            )
+            entidades = list(sesion.scalars(consulta_pagina).all())
+            items = tuple(
+                _a_datos_producto(p, incluir_precio_compra=es_admin)
+                for p in entidades
+            )
+            return PaginaProductosCatalogo(
+                items=items,
+                total=total,
+                pagina=pagina_efectiva,
+                tamano_pagina=tamano_valido,
+            )
 
     def obtener_producto(
         self,

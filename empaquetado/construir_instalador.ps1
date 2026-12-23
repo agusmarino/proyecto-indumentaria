@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-    Compila el instalador completo de Windows (InstaladorSistemaIndumentaria.exe) con Inno Setup 6.
+    Compila el instalador completo de Windows (InstaladorSistemaIndumentaria-v<version>.exe) con Inno Setup 6.
 .DESCRIPTION
     1. Construye dist\SistemaIndumentaria\SistemaIndumentaria.exe si no se omite -OmitirBuildExe.
     2. Verifica la presencia del instalador redistribuible de PostgreSQL 16 en empaquetado\redist\.
-    3. Invoca ISCC.exe sobre empaquetado\instalador.iss para producir dist\InstaladorSistemaIndumentaria.exe.
+    3. Invoca ISCC.exe sobre empaquetado\instalador.iss para producir dist\InstaladorSistemaIndumentaria-v<version>.exe.
 #>
 [CmdletBinding()]
 param(
@@ -41,7 +41,13 @@ if ($LASTEXITCODE -ne 0) {
     throw "La compilacion de Inno Setup fallo con codigo $LASTEXITCODE."
 }
 
-$RutaSetupFinal = Join-Path $RaizProyecto "dist\InstaladorSistemaIndumentaria.exe"
+$ContenidoIss = Get-Content -Path $RutaScriptIss -Raw -Encoding UTF8
+$MatchVersion = [regex]::Match($ContenidoIss, '#define\s+VersionApp\s+"([^"]+)"')
+if (-not $MatchVersion.Success) {
+    throw "No se pudo determinar VersionApp en '$RutaScriptIss'."
+}
+$VersionApp = $MatchVersion.Groups[1].Value
+$RutaSetupFinal = Join-Path $RaizProyecto "dist\InstaladorSistemaIndumentaria-v$VersionApp.exe"
 if (-not (Test-Path $RutaSetupFinal)) {
     throw "No se genero el instalador esperado en '$RutaSetupFinal'."
 }

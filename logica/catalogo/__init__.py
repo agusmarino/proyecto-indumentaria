@@ -6,7 +6,11 @@ from logica.catalogo.errores import (
     ErrorDatosProductoInvalidos,
     ErrorProductoNoEncontrado,
 )
-from logica.catalogo.modelos import DatosProductoCatalogo, ResumenImportacion
+from logica.catalogo.modelos import (
+    DatosProductoCatalogo,
+    PaginaProductosCatalogo,
+    ResumenImportacion,
+)
 from logica.catalogo.protocolo import GestionCatalogo
 from logica.catalogo.servicio import ServicioCatalogo
 
@@ -17,6 +21,7 @@ __all__ = [
     "ErrorDatosProductoInvalidos",
     "ErrorProductoNoEncontrado",
     "GestionCatalogo",
+    "PaginaProductosCatalogo",
     "ResumenImportacion",
     "ServicioCatalogo",
 ]

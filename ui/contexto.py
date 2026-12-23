@@ -4,6 +4,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+import math
 import os
 from pathlib import Path
 from typing import Protocol
@@ -14,7 +15,11 @@ from PySide6.QtWidgets import QCompleter, QLineEdit, QMessageBox, QWidget
 
 from configuracion import Configuracion, ModoBaseDatos, ZONA_HORARIA
 from logica.caja import GestionCaja, MedioPago
-from logica.catalogo import DatosProductoCatalogo, GestionCatalogo
+from logica.catalogo import (
+    DatosProductoCatalogo,
+    GestionCatalogo,
+    PaginaProductosCatalogo,
+)
 from logica.informes import ConsultaInformes, MedioPagoInforme, TipoMovimientoInforme
 from logica.stock import GestionStock
 from logica.usuarios import GestionUsuarios
@@ -230,6 +235,53 @@ def extraer_codigo_de_sugerencia(texto: str) -> str:
     if " | " in limpio:
         return limpio.split(" | ", 1)[0].strip()
     return limpio
+
+
+def consultar_catalogo_paginado_ui(
+    catalogo: GestionCatalogo,
+    *,
+    criterio: str = "",
+    actor_id: UUID,
+    incluir_desactivados: bool = False,
+    pagina: int = 1,
+    tamano_pagina: int = 20,
+) -> PaginaProductosCatalogo:
+    """Consulta una pagina del catalogo usando SQL LIMIT/OFFSET cuando el servicio lo soporta."""
+    metodo_paginado = getattr(catalogo, "consultar_productos_paginado", None)
+    if callable(metodo_paginado):
+        resultado: PaginaProductosCatalogo = metodo_paginado(
+            criterio=criterio,
+            actor_id=actor_id,
+            incluir_desactivados=incluir_desactivados,
+            pagina=pagina,
+            tamano_pagina=tamano_pagina,
+        )
+        return resultado
+
+    todos = catalogo.consultar_productos(
+        criterio=criterio,
+        actor_id=actor_id,
+        incluir_desactivados=incluir_desactivados,
+    )
+    total = len(todos)
+    tamano_valido = max(1, int(tamano_pagina))
+    if total == 0:
+        return PaginaProductosCatalogo(
+            items=(),
+            total=0,
+            pagina=1,
+            tamano_pagina=tamano_valido,
+        )
+    total_paginas = max(1, math.ceil(total / tamano_valido))
+    pagina_efectiva = max(1, min(int(pagina), total_paginas))
+    inicio = (pagina_efectiva - 1) * tamano_valido
+    fin = inicio + tamano_valido
+    return PaginaProductosCatalogo(
+        items=tuple(todos[inicio:fin]),
+        total=total,
+        pagina=pagina_efectiva,
+        tamano_pagina=tamano_valido,
+    )
 
 
 def construir_sugerencias_catalogo(

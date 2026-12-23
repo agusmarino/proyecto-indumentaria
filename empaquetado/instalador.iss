@@ -7,7 +7,7 @@
 
 #define NombreApp "Sistema de Gestion - Tienda de Indumentaria"
 #define NombreCortoApp "SistemaIndumentaria"
-#define VersionApp "0.1.3"
+#define VersionApp "0.1.4"
 #define EditorialApp "Tienda de Indumentaria"
 #define EjecutableApp "SistemaIndumentaria.exe"
 #define RutaDistExe "..\dist\SistemaIndumentaria"
@@ -25,7 +25,7 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
-OutputBaseFilename=InstaladorSistemaIndumentaria
+OutputBaseFilename=InstaladorSistemaIndumentaria-v{#VersionApp}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern

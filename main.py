@@ -34,6 +34,7 @@ from integracion_arca import (
     EmisionComprobantes,
     crear_emision_comprobantes_desde_configuracion,
 )
+from logica import cargar_o_inicializar_datos_negocio
 from logica.caja import ServicioCaja
 from logica.catalogo import ServicioCatalogo
 from logica.informes import ServicioInformes
@@ -93,6 +94,15 @@ def construir_contexto_aplicacion(
         bd_local=bd_local,
         bd_nube=bd_nube,
     )
+    try:
+        configuracion = cargar_o_inicializar_datos_negocio(
+            persistencia, configuracion
+        )
+    except Exception as exc:
+        logger.warning(
+            "No se pudieron cargar los datos del negocio desde la base de datos: %s",
+            exc,
+        )
 
     gestion_usuarios = ServicioUsuarios(persistencia)
     gestion_stock = ServicioStock(persistencia, gestion_usuarios)

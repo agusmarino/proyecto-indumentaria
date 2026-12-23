@@ -968,3 +968,162 @@ def test_pantalla_datos_negocio_modo_windows_y_ticket_prueba(
     assert contexto.configuracion is not None
     assert contexto.configuracion.impresora_modo == ModoImpresion.WINDOWS
     assert contexto.configuracion.impresora_windows_nombre == "SPRT SP-POS88"
+
+
+def test_datos_negocio_persistentes_en_base_de_datos(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verifica que datos_negocio se siembre desde .env, se actualice en BD y prevalezca sobre .env."""
+    _ = qapp
+    from contextlib import contextmanager
+    from uuid import uuid4
+    from acceso_datos import DatosNegocio
+    from logica import cargar_o_inicializar_datos_negocio
+
+    for var in (
+        "COMERCIO_NOMBRE",
+        "COMERCIO_RAZON_SOCIAL",
+        "COMERCIO_CUIT",
+        "COMERCIO_INGRESOS_BRUTOS",
+        "COMERCIO_INICIO_ACTIVIDADES",
+        "COMERCIO_DOMICILIO",
+        "COMERCIO_CONDICION_IVA",
+        "COMERCIO_LEYENDA_PIE",
+        "ARCA_CUIT",
+        "ARCA_PUNTO_VENTA",
+        "ARCA_ENTORNO",
+        "ARCA_HABILITAR_PRODUCCION",
+        "ARCA_RUTA_CERTIFICADO",
+        "ARCA_RUTA_CLAVE_PRIVADA",
+        "ARCA_MONTO_TOPE_SIN_IDENTIFICAR",
+        "IMPRESORA_MODO",
+        "IMPRESORA_WINDOWS_NOMBRE",
+        "IMPRESORA_RED_HOST",
+        "IMPRESORA_USB_ID_VENDOR",
+        "IMPRESORA_USB_ID_PRODUCT",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    class _SesionMemoria:
+        def __init__(self, almacen: dict[int, DatosNegocio]) -> None:
+            self._almacen = almacen
+
+        def get(self, _modelo: type[DatosNegocio], pk: int) -> DatosNegocio | None:
+            return self._almacen.get(pk)
+
+        def add(self, entidad: DatosNegocio) -> None:
+            self._almacen[entidad.id] = entidad
+
+        def flush(self) -> None:
+            return None
+
+    class _PersistenciaMemoria:
+        def __init__(self) -> None:
+            self.almacen: dict[int, DatosNegocio] = {}
+
+        @contextmanager
+        def sesion_lectura(self):  # type: ignore[no-untyped-def]
+            yield _SesionMemoria(self.almacen)
+
+        def ejecutar_escritura(self, operacion):  # type: ignore[no-untyped-def]
+            return operacion(_SesionMemoria(self.almacen))
+
+    dir_datos = tmp_path / "datos_bd"
+    dir_datos.mkdir()
+    archivo_env = dir_datos / ".env"
+    archivo_env.write_text(
+        "MODO_BD=local\n"
+        "COMERCIO_NOMBRE=SEMILLA ENV\n"
+        "COMERCIO_RAZON_SOCIAL=Semilla S.R.L.\n"
+        "COMERCIO_CUIT=30-11111111-1\n"
+        "COMERCIO_INGRESOS_BRUTOS=901-000111-2\n"
+        "COMERCIO_INICIO_ACTIVIDADES=01/01/2020\n"
+        "COMERCIO_DOMICILIO=Av. Inicial 100\n"
+        "COMERCIO_CONDICION_IVA=IVA Responsable Inscripto\n"
+        "COMERCIO_LEYENDA_PIE=Pie inicial\n",
+        encoding="utf-8",
+    )
+
+    persistencia = _PersistenciaMemoria()
+    cfg_env = cargar_configuracion(ruta_env=archivo_env)
+
+    # 1. Primera carga siembra la fila id=1 desde .env
+    cfg_sembrada = cargar_o_inicializar_datos_negocio(persistencia, cfg_env)  # type: ignore[arg-type]
+    assert 1 in persistencia.almacen
+    assert cfg_sembrada.comercio_nombre == "SEMILLA ENV"
+    assert cfg_sembrada.comercio_cuit == "30-11111111-1"
+
+    # 2. Guardar cambios desde la UI persiste en BD sin pisar COMERCIO_* en .env
+    admin = DatosUsuario(
+        id=uuid4(),
+        identificador="admin",
+        nombre="Administrador",
+        rol=RolUsuario.ADMINISTRADOR,
+        activo=True,
+        creado_en=datetime.now(tz=ZONA_HORARIA),
+    )
+    doble_ventas = DobleGestionVentas()
+    contexto = ContextoServiciosUI(
+        gestion_usuarios=DobleGestionUsuarios(es_admin=True),  # type: ignore[arg-type]
+        gestion_catalogo=None,  # type: ignore[arg-type]
+        gestion_stock=None,  # type: ignore[arg-type]
+        gestion_caja=None,  # type: ignore[arg-type]
+        gestion_ventas=doble_ventas,  # type: ignore[arg-type]
+        consulta_informes=None,  # type: ignore[arg-type]
+        configuracion=cfg_sembrada,
+        ruta_env=archivo_env,
+        persistencia=persistencia,  # type: ignore[arg-type]
+    )
+    pantalla = PantallaConfigurarARCA(contexto, admin)
+    pantalla.campo_nombre_fantasia.setText("MI TIENDA BD")
+    pantalla.campo_razon_social.setText("Mi Tienda BD S.A.")
+    pantalla.campo_cuit_comercio.setText("30712345679")
+    pantalla.campo_ingresos_brutos.setText("901-712345-6")
+    pantalla.campo_inicio_actividades.setText("10/05/2022")
+    pantalla.campo_domicilio.setText("Av. Santa Fe 2500")
+    pantalla.campo_leyenda_pie.setText("Gracias por comprar")
+
+    assert pantalla.ejecutar_guardado_datos_negocio() is True
+    assert "base de datos" in pantalla.ultimo_mensaje.lower()
+
+    fila = persistencia.almacen[1]
+    assert fila.nombre_comercio == "MI TIENDA BD"
+    assert fila.razon_social == "Mi Tienda BD S.A."
+    assert fila.cuit == "30-71234567-9"
+    assert fila.ingresos_brutos == "901-712345-6"
+    assert fila.inicio_actividades == "10/05/2022"
+    assert fila.domicilio == "Av. Santa Fe 2500"
+    assert fila.leyenda_pie == "Gracias por comprar"
+    assert contexto.configuracion is not None
+    assert contexto.configuracion.comercio_nombre == "MI TIENDA BD"
+    # .env conserva el valor viejo pero la BD siempre prevalece al recargar
+    assert "COMERCIO_NOMBRE=SEMILLA ENV" in archivo_env.read_text(encoding="utf-8")
+
+    # 3. Al reiniciar/recargar con un .env vacio prevalecen los datos de la BD
+    env_vacio = dir_datos / ".env.vacio"
+    env_vacio.write_text("MODO_BD=local\n", encoding="utf-8")
+    cfg_nueva = cargar_o_inicializar_datos_negocio(
+        persistencia,  # type: ignore[arg-type]
+        cargar_configuracion(ruta_env=env_vacio),
+    )
+    assert cfg_nueva.comercio_nombre == "MI TIENDA BD"
+    assert cfg_nueva.comercio_cuit == "30-71234567-9"
+    assert cfg_nueva.comercio_ingresos_brutos == "901-712345-6"
+    assert cfg_nueva.comercio_inicio_actividades == "10/05/2022"
+
+    # 4. Reabrir la pantalla carga directamente desde BD aunque contexto tenga cfg vieja
+    contexto.configuracion = cargar_configuracion(ruta_env=env_vacio)
+    pantalla_recargada = PantallaConfigurarARCA(contexto, admin)
+    assert pantalla_recargada.campo_nombre_fantasia.text() == "MI TIENDA BD"
+    assert pantalla_recargada.campo_cuit_comercio.text() == "30-71234567-9"
+    assert pantalla_recargada.campo_ingresos_brutos.text() == "901-712345-6"
+    assert pantalla_recargada.campo_inicio_actividades.text() == "10/05/2022"
+
+    # 5. Guardar ARCA tampoco pisa los datos de BD con el .env viejo
+    pantalla_recargada.campo_cuit.setText("30-71234567-9")
+    pantalla_recargada.spin_punto_venta.setValue(2)
+    pantalla_recargada.campo_nombre_fantasia.setText("MI TIENDA ARCA")
+    assert pantalla_recargada.ejecutar_guardado_configuracion() is True
+    assert persistencia.almacen[1].nombre_comercio == "MI TIENDA ARCA"
+    assert contexto.configuracion is not None
+    assert contexto.configuracion.comercio_nombre == "MI TIENDA ARCA"

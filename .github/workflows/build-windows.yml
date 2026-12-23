@@ -98,13 +98,15 @@ jobs:
       - name: Registrar resumen del instalador generado
         shell: pwsh
         run: |
-          $ruta = "dist\InstaladorSistemaIndumentaria.exe"
-          $archivo = Get-Item $ruta
+          $archivo = Get-ChildItem -Path "dist\InstaladorSistemaIndumentaria-v*.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if ($null -eq $archivo) {
+            throw "No se encontro el instalador versionado en dist\InstaladorSistemaIndumentaria-v*.exe"
+          }
           $tamanoMb = [math]::Round($archivo.Length / 1MB, 2)
-          $sha = (Get-FileHash -Path $ruta -Algorithm SHA256).Hash.ToLower()
+          $sha = (Get-FileHash -Path $archivo.FullName -Algorithm SHA256).Hash.ToLower()
           @(
             '### Instalador Windows generado',
-            '- **Archivo:** `InstaladorSistemaIndumentaria.exe`',
+            "- **Archivo:** ``$($archivo.Name)``",
             "- **Tamaño:** ${tamanoMb} MB",
             "- **SHA-256:** ``${sha}``",
             '- **ARCA:** Modo homologación / prueba (sin certificados embebidos)'
@@ -114,7 +116,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: InstaladorSistemaIndumentaria-win64
-          path: dist/InstaladorSistemaIndumentaria.exe
+          path: dist/InstaladorSistemaIndumentaria-v*.exe
           if-no-files-found: error
           retention-days: 30
 
@@ -137,17 +139,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          SHA256=$(sha256sum release-assets/InstaladorSistemaIndumentaria.exe | awk '{print $1}')
+          ASSET=$(ls release-assets/InstaladorSistemaIndumentaria-v*.exe | head -n 1)
+          NOMBRE=$(basename "$ASSET")
+          SHA256=$(sha256sum "$ASSET" | awk '{print $1}')
           NOTAS="Instalador Windows x64 con Python 3.12, PySide6 y PostgreSQL 16 local incluidos.
 
-          - **Archivo:** \`InstaladorSistemaIndumentaria.exe\`
+          - **Archivo:** \`${NOMBRE}\`
           - **SHA-256:** \`${SHA256}\`
           - **ARCA:** Modo prueba / homologación (sin certificados embebidos)"
 
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-assets/InstaladorSistemaIndumentaria.exe --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$TAG" "$ASSET" --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG" release-assets/InstaladorSistemaIndumentaria.exe \
+            gh release create "$TAG" "$ASSET" \
               --repo "$GITHUB_REPOSITORY" \
               --title "Sistema de Gestión - Tienda de Indumentaria ${TAG}" \
               --notes "$NOTAS"

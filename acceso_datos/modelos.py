@@ -417,6 +417,32 @@ class Comprobante(Base):
     venta: Mapped["Venta"] = relationship("Venta", back_populates="comprobantes")
 
 
+class DatosNegocio(Base):
+    """Datos comerciales y fiscales del negocio persistidos en base de datos (fila unica id=1)."""
+
+    __tablename__ = "datos_negocio"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_datos_negocio_singleton"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    nombre_comercio: Mapped[str] = mapped_column(String(120), nullable=False)
+    razon_social: Mapped[str] = mapped_column(String(160), nullable=False)
+    cuit: Mapped[str] = mapped_column(String(20), nullable=False)
+    ingresos_brutos: Mapped[str] = mapped_column(
+        String(60), nullable=False, default=""
+    )
+    inicio_actividades: Mapped[str] = mapped_column(
+        String(20), nullable=False, default=""
+    )
+    domicilio: Mapped[str] = mapped_column(String(255), nullable=False)
+    condicion_iva: Mapped[str] = mapped_column(String(60), nullable=False)
+    leyenda_pie: Mapped[str] = mapped_column(String(255), nullable=False)
+    actualizado_en: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=ahora_buenos_aires
+    )
+
+
 class ColaSincronizacion(Base):
     """Registro de operaciones locales pendientes de sincronizar hacia Supabase en modo nube."""
 
